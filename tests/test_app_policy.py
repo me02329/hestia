@@ -78,6 +78,15 @@ class AppPolicyTests(unittest.TestCase):
     def test_key_actions_with_real_jvm(self):
         self.assertIn("checks passed", jvm.run("RemoteLogicTest", "remote/KeyAction.java"))
 
+    def test_one_step_per_arrow_press_with_real_jvm(self):
+        self.assertIn("checks passed", jvm.run("DirectionPressTest", "core/DirectionPress.java"))
+
+    def test_playback_keeps_the_tv_awake_with_real_jvm(self):
+        self.assertIn("checks passed", jvm.run("PlaybackPolicyTest", "core/PlaybackPolicy.java"))
+
+    def test_grid_moves_with_real_jvm(self):
+        self.assertIn("checks passed", jvm.run("GridTest", "core/Grid.java"))
+
 
 if __name__ == "__main__":
     unittest.main()

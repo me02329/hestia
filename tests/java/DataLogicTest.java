@@ -28,7 +28,8 @@ public final class DataLogicTest {
         require(url.startsWith("https://geocoding-api.open-meteo.com/") && url.endsWith("&language=fr&name=Saint-%C3%89tienne+%26+co%23x"), url);
 
         require(Freshness.retryDelay(1) == 60_000 && Freshness.retryDelay(2) == 120_000, "retry doubles");
-        require(Freshness.retryDelay(6) == 30 * 60_000 && Freshness.retryDelay(99) == 30 * 60_000, "retry has a ceiling");
+        require(Freshness.retryDelay(4) == 8 * 60_000 && Freshness.retryDelay(5) == 15 * 60_000
+                && Freshness.retryDelay(99) == 15 * 60_000, "retry has a ceiling");
 
         require(Version.isNewer("v1.14", "1.13-safe") && !Version.isNewer("v1.13", "1.13-safe"), "newer");
         require(!Version.isNewer("v1.9", "1.13-safe"), "1.9 is older than 1.13");

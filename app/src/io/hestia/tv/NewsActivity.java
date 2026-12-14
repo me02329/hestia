@@ -20,9 +20,9 @@ public class NewsActivity extends HestiaActivity {
         setContentView(view);
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    @Override protected boolean handleKey(KeyEvent event) {
         if (view.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+        return false;
     }
 
     private void openLink(String link) {

@@ -23,6 +23,7 @@ import io.hestia.tv.apps.Card;
 import io.hestia.tv.apps.HomeRole;
 import io.hestia.tv.apps.Launcher;
 import io.hestia.tv.core.Background;
+import io.hestia.tv.core.Grid;
 import io.hestia.tv.core.I18n;
 import io.hestia.tv.core.Keys;
 import io.hestia.tv.core.Prefs;
@@ -408,7 +409,7 @@ public final class SettingsView extends CanvasView {
                 if (down) moveTo(focus - cols);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) moveTo(Math.min(count() - 1, focus + cols));
+                if (down) moveTo(Grid.down(focus, cols, count()));
                 return true;
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (down && cols > 1 && focus % cols > 0) moveTo(focus - 1);

@@ -43,9 +43,9 @@ public abstract class PanelActivity extends HestiaActivity {
         refresh();   // the state may have changed (an input plugged in, a favorite added)
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    @Override protected boolean handleKey(KeyEvent event) {
         if (view.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+        return false;
     }
 
     protected final void invalidatePanel() {
@@ -55,6 +55,11 @@ public abstract class PanelActivity extends HestiaActivity {
     /** Moves the focus to a row. */
     protected final void focusEntry(int index) {
         view.focusEntry(index);
+    }
+
+    /** Moves the focus to the row with this icon, if it's still there. */
+    protected final void focusEntry(String symbol) {
+        view.focusSymbol(symbol);
     }
 
     /** Rebuilds the list (something it shows changed). */

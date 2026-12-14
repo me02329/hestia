@@ -91,8 +91,8 @@ public class HomeActivity extends HestiaActivity {
         super.onDestroy();
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    @Override protected boolean handleKey(KeyEvent event) {
         if (home != null && home.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+        return false;
     }
 }

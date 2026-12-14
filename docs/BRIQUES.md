@@ -22,5 +22,7 @@ on ne la recode pas. `tests/test_architecture.py` vérifie celles qu'on peut vé
 | ajouter une ligne aux réglages | une `SettingsRow` dans `buildMainRows()` | un index et un `else if` | non |
 | ajouter une ligne au panneau rapide | une `PanelEntry` dans `entries()` | modifier `PanelView` | non |
 | ajouter une carte au-dessus d'un panneau | `implements PanelHeader` | du dessin dans l'activité | non |
+| traiter les touches d'un écran | `handleKey` d'une `HestiaActivity` : les flèches y arrivent déjà filtrées (`DirectionPress`, un pas par appui) | surcharger `dispatchKeyEvent` | oui (final) |
+| déplacer le focus vers le bas dans une grille | `Grid.down` | `Math.min(count - 1, focus + cols)` | non |
 | ouvrir une page web | `Launcher.openLink` (évite le navigateur vide d'Android) | chercher un navigateur à la main | non |
 | changer un réglage système | ne pas le faire : voir `docs/adr/001` et `002` | `Settings.*.put` hors de `SleepDelay` | oui |

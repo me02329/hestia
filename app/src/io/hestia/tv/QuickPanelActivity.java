@@ -37,7 +37,15 @@ public class QuickPanelActivity extends PanelActivity {
     private static final String TOGGLE = "android.app.action.TOGGLE_NOTIFICATION_HANDLER_PANEL";
     private static final long PROGRESS_EVERY = 500;
 
+    /** Saved while a native settings page is open over the panel: the row to come back to. */
+    private static final String RETURN_ENTRY = "return_entry";
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /**
+     * Row of the native settings page opened from here (Picture, Sound…), or null. The panel then stays underneath,
+     * hidden, and comes back on that row with Back (AUDIT-TELECOMMANDE.md).
+     */
+    private String returningTo;
     private NowPlaying playing;
     private PlayerCard player;
 
@@ -53,8 +61,9 @@ public class QuickPanelActivity extends PanelActivity {
         playing = new NowPlaying(this, new ComponentName(this, MediaListener.class), () -> refresh());
         super.onCreate(savedInstanceState);
         player = new PlayerCard(this, playing);
+        if (savedInstanceState != null) returningTo = savedInstanceState.getString(RETURN_ENTRY);
         // Home held down: System UI starts this panel; another action may have been chosen for it.
-        if (getIntent() != null && TOGGLE.equals(getIntent().getAction())) {
+        if (savedInstanceState == null && getIntent() != null && TOGGLE.equals(getIntent().getAction())) {
             String action = KeyBindings.get(this, KeyBindings.LONG_HOME);
             if (!KeyBindings.opensPanel(action) && KeyBindings.run(this, action)) finish();
         }
@@ -65,18 +74,30 @@ public class QuickPanelActivity extends PanelActivity {
         handler.removeCallbacks(progress);
         handler.post(progress);
         super.onResume();
+        if (returningTo != null) {
+            focusEntry(returningTo);
+            returningTo = null;
+        }
+        getWindow().getDecorView().setAlpha(1f);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString(RETURN_ENTRY, returningTo);
     }
 
     @Override protected void onPause() {
+        // Under a native settings page: hidden, so there's no second veil over the TV's own panel.
+        if (returningTo != null) getWindow().getDecorView().setAlpha(0f);
         handler.removeCallbacks(progress);
         playing.release();
         super.onPause();
     }
 
-    /** Long press on Home again: toggles the panel off. */
+    /** Long press on Home again: toggles the panel off, only when the panel itself was visible. */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        finish();
+        if (returningTo == null) finish();
     }
 
     @Override protected boolean onRight() {
@@ -131,7 +152,18 @@ public class QuickPanelActivity extends PanelActivity {
     }
 
     private PanelEntry setting(String symbol, String label, String action) {
-        return new PanelEntry(symbol, label, () -> open(new Intent(action)));
+        return new PanelEntry(symbol, label, () -> openSettings(symbol, action));
+    }
+
+    /**
+     * A native settings page stacked over the panel: Back comes back to this row. A section the TV lacks falls back to
+     * its general settings; if nothing opens, the panel stays as it was.
+     */
+    private void openSettings(String symbol, String action) {
+        boolean opened = Launcher.startOver(this, new Intent(action))
+                || (!Settings.ACTION_SETTINGS.equals(action) && Launcher.startOver(this, new Intent(Settings.ACTION_SETTINGS)));
+        if (opened) returningTo = symbol;
+        else unavailable();
     }
 
     /** OK goes to the next delay and shows it; without the permission, the TV's own energy page. */

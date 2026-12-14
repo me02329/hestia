@@ -79,17 +79,20 @@ public final class Launcher {
     public static boolean openCard(Activity a, Card card, View from, int x, int y, int w, int h) {
         Intent intent = forCard(a, card);
         if (intent == null) return false;
-        if (card.kind == Card.Kind.APP) Prefs.recordLaunch(a, card.pkg);
         Bundle zoom = ActivityOptions.makeScaleUpAnimation(from, x, y, Math.max(w, 1), Math.max(h, 1)).toBundle();
-        return attempt(a, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), zoom);
+        boolean opened = attempt(a, intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), zoom);
+        // Counted once Android accepted it: a failed launch must not reorder the apps.
+        if (opened && card.kind == Card.Kind.APP) Prefs.recordLaunch(a, card.pkg);
+        return opened;
     }
 
-    /** Opens an installed app by package and counts it; false when it's gone. */
+    /** Opens an installed app by package, counted once opened; false when it's gone or refused. */
     public static boolean openApp(Context c, String pkg) {
         Intent intent = appIntent(c.getPackageManager(), pkg);
         if (intent == null) return false;
-        Prefs.recordLaunch(c, pkg);
-        return start(c, intent);
+        boolean opened = start(c, intent);
+        if (opened) Prefs.recordLaunch(c, pkg);
+        return opened;
     }
 
     /** In a task of its own: it can start from a service or from a panel over another app. */
