@@ -63,13 +63,13 @@ final class RemoteKeys {
         if (HomeApps.search(c) != null) list.add(new Choice(SEARCH, Ui.tr("Pesquisar", "Search"), "mic"));
         list.add(new Choice(TV_SETTINGS, Ui.tr("Ajustes da TV", "TV Settings"), "tv_settings"));
         list.add(new Choice(HESTIA, "Hestia", "home"));
-        for (HomeApps.Item it : HomeApps.allApps(c)) list.add(new Choice("app:" + it.pkg, it.label, "apps"));
+        for (HomeApps.Item it : HomeApps.allApps(c, false)) list.add(new Choice("app:" + it.pkg, it.label, "apps"));
         return list;
     }
 
     /** The name of what an action opens (for the settings), or the action itself if it no longer exists. */
-    static String label(Context c, String action) {
-        for (Choice ch : choices(c)) if (ch.action.equals(action)) return ch.label;
+    static String label(List<Choice> choices, String action) {
+        for (Choice ch : choices) if (ch.action.equals(action)) return ch.label;
         return action.startsWith("app:") ? action.substring(4) : action;
     }
 
@@ -91,13 +91,13 @@ final class RemoteKeys {
         } else if (action.startsWith("app:")) {
             String pkg = action.substring(4);
             intent = HomeApps.launchIntent(a.getPackageManager(), pkg);
-            if (intent != null) HomeApps.recordLaunch(a, pkg);
         } else {
             intent = null;
         }
         if (intent == null) return false;
         try {
             a.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (action.startsWith("app:")) HomeApps.recordLaunch(a, action.substring(4));
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             AppLog.w("key action " + action + ": " + e.getMessage());

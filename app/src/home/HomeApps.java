@@ -30,11 +30,10 @@ import android.view.View;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
+import android.util.LruCache;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -80,23 +79,52 @@ final class HomeApps {
             "com.tcl.guard",                        // TCL: Safety Guard
             "com.tcl.exhibit"));                    // TCL: T-Exhibition
 
-    private static final Map<String, Bitmap> TILES = new HashMap<>();   // key → ready card
+    // Only the shared cache owns this budget. Active views may still display evicted bitmaps.
+    private static final LruCache<String, Bitmap> TILES = new LruCache<String, Bitmap>(16 << 20) {
+        @Override protected int sizeOf(String key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+    };
+    private static boolean cacheSized;
 
-    /** The favorite packages, in order (installed or not). */
+    private static void sizeCache(Context context) {
+        if (cacheSized) return;
+        android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+        if (manager == null) return;
+        int mb = manager.isLowRamDevice() ? 4 : Math.max(4, Math.min(16, manager.getMemoryClass() / 12));
+        TILES.resize(mb << 20);
+        cacheSized = true;
+    }
+
+    static void trimCache() {
+        TILES.evictAll();
+    }
+
+    /** Only launchable favorites take a slot. Keep saved preferences intact until the next edit. */
     static List<String> favorites(Context c) {
         String saved = c.getSharedPreferences("home", Context.MODE_PRIVATE).getString("favorites", null);
         List<String> out = new ArrayList<>();
+        PackageManager pm = c.getPackageManager();
         if (saved != null) {
             for (String pkg : saved.split(",")) {
-                if (pkg.matches("[A-Za-z0-9_.]{1,200}") && !out.contains(pkg)) out.add(pkg);
+                if (pkg.matches("[A-Za-z0-9_.]{1,200}") && !out.contains(pkg) && launchIntent(pm, pkg) != null) out.add(pkg);
             }
             return out;
         }
-        PackageManager pm = c.getPackageManager();
         for (String pkg : DEFAULT_FAVORITES) {
             if (out.size() < DEFAULT_COUNT && launchIntent(pm, pkg) != null) out.add(pkg);
         }
         return out;
+    }
+
+    static boolean addFavorite(Context c, List<String> favorites, String pkg) {
+        if (favorites.size() >= MAX_FAVORITES) {
+            android.widget.Toast.makeText(c, Ui.tr("Remova um favorito para adicionar outro.",
+                    "Remove a favorite to add another."), android.widget.Toast.LENGTH_SHORT).show();
+            return false;
+        }
+        favorites.add(pkg);
+        return true;
     }
 
     static void setFavorites(Context c, List<String> packages) {
@@ -203,7 +231,7 @@ final class HomeApps {
             } catch (RuntimeException ignored) {
             }
             String label = custom != null && custom.length() > 0 ? custom.toString() : "HDMI " + number;
-            Item it = shortcut(INPUT, "hdmi" + number, label, "hdmi");
+            Item it = shortcut(INPUT, "input:" + info.getId(), label, "hdmi");
             it.inputId = info.getId();
             it.number = String.valueOf(number);
             it.connected = state == TvInputManager.INPUT_STATE_CONNECTED;
@@ -215,6 +243,10 @@ final class HomeApps {
 
     /** Every TV app that can be opened (not this one, nor live TV apps or the HIDDEN ones), by name. */
     static List<Item> allApps(Context c) {
+        return allApps(c, true);
+    }
+
+    static List<Item> allApps(Context c, boolean withTiles) {
         PackageManager pm = c.getPackageManager();
         Set<String> skip = new HashSet<>(java.util.Arrays.asList(LIVE_TV_APPS));
         skip.add(c.getPackageName());
@@ -231,7 +263,7 @@ final class HomeApps {
             it.pkg = pkg;
             it.key = pkg;
             it.label = String.valueOf(ri.loadLabel(pm));
-            it.tile = appTile(c, pkg);
+            if (withTiles) it.tile = appTile(c, pkg);
             items.add(it);
         }
         Collections.sort(items, (a, b) -> a.label.toLowerCase(Locale.ROOT).compareTo(b.label.toLowerCase(Locale.ROOT)));
@@ -285,7 +317,10 @@ final class HomeApps {
 
     /** The Play Store as a card of the TV row, when installed. */
     static Item playStore(Context c) {
-        return appItem(c, "com.android.vending");
+        Item store = appItem(c, "com.android.vending");
+        // This shortcut can coexist with the app in Favorites or All Apps.
+        if (store != null) store.key = "shortcut:play-store";
+        return store;
     }
 
     /** Opens the item with the system zoom transition growing out of the card (the app starts opening right away). */
@@ -293,7 +328,6 @@ final class HomeApps {
         Intent intent;
         switch (it.kind) {
             case APP:
-                recordLaunch(a, it.pkg);
                 intent = launchIntent(a.getPackageManager(), it.pkg);
                 if (intent != null) intent.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
                 break;
@@ -319,6 +353,7 @@ final class HomeApps {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {
             a.startActivity(intent, ActivityOptions.makeScaleUpAnimation(from, x, y, Math.max(w, 1), Math.max(h, 1)).toBundle());
+            if (it.kind == APP) recordLaunch(a, it.pkg);
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
             AppLog.w("couldn't open " + it.label + ": " + e.getMessage());
@@ -388,7 +423,9 @@ final class HomeApps {
     }
 
     private static synchronized Bitmap appTile(Context c, String pkg) {
-        if (TILES.containsKey(pkg)) return TILES.get(pkg);
+        sizeCache(c);
+        Bitmap cached = TILES.get(pkg);
+        if (cached != null) return cached;
         Bitmap tile = bannerTile(c, pkg);
         if (tile == null) tile = iconTile(c, pkg);
         tile.setHasMipMap(true);

@@ -1,5 +1,8 @@
 package io.hestia.tv;
 
+import io.hestia.tv.core.RefreshGate;
+import io.hestia.tv.network.Net;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -46,7 +49,7 @@ final class HomeData {
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<Listener> listeners = new ArrayList<>();
-    private volatile boolean fetchingWeather;
+    private final RefreshGate refresh = new RefreshGate();
 
     private HomeData(Context c) {
         cache = c.getSharedPreferences("homedata", Context.MODE_PRIVATE);
@@ -64,19 +67,21 @@ final class HomeData {
     void refreshIfStale() {
         long now = System.currentTimeMillis();
         // A negative age (the TV's clock went back) counts as stale: otherwise the data would freeze.
-        if (!fetchingWeather && (now - weatherAt > WEATHER_EVERY || now < weatherAt)) {
-            fetchingWeather = true;
+        if ((now - weatherAt > WEATHER_EVERY || now < weatherAt)
+                && refresh.begin(android.os.SystemClock.elapsedRealtime())) {
             io.execute(() -> {
+                boolean success = false;
                 try {
                     String body = get(WEATHER_URL);
                     weather = parseWeather(body);
                     weatherAt = System.currentTimeMillis();
                     cache.edit().putString("weather", body).putLong("weatherAt", weatherAt).apply();
+                    success = true;
                     notifyListeners();
                 } catch (Exception e) {
                     AppLog.w("weather: " + e.getMessage());
                 } finally {
-                    fetchingWeather = false;
+                    refresh.finish(android.os.SystemClock.elapsedRealtime(), success);
                 }
             });
         }

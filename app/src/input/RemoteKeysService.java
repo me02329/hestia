@@ -12,11 +12,19 @@ import android.view.accessibility.AccessibilityEvent;
  * On Hestia's own screens the key is left to them (the home screen and the panels already handle it).
  */
 public class RemoteKeysService extends AccessibilityService {
+    private final ShortcutPress press = new ShortcutPress();
+    private String owner;
+
     @Override protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (code != KeyEvent.KEYCODE_NOTIFICATION && code != KeyEvent.KEYCODE_SETTINGS) return false;
-        if (HomeMode.PKG.equals(foreground)) return false;
-        if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            owner = HomeMode.PKG.equals(foreground) ? null : foreground;
+        }
+        if (owner == null) return false;
+        boolean run = press.released(event) && owner.equals(foreground);
+        if (event.getAction() == KeyEvent.ACTION_UP) owner = null;
+        if (run) {
             if (!RemoteKeys.run(this, RemoteKeys.get(this, RemoteKeys.SETTINGS))) RemoteKeys.run(this, RemoteKeys.PANEL);
         }
         return true;   // the app underneath gets neither the press nor the release

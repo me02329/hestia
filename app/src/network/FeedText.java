@@ -1,4 +1,4 @@
-package io.hestia.tv;
+package io.hestia.tv.network;
 
 import java.net.MalformedURLException;
 import java.net.URL;
@@ -8,13 +8,13 @@ import java.util.Date;
 import java.util.Locale;
 
 /** Plain-Java checks on what comes from the RSS feeds (no Android types: tested on a JVM, tests/java). */
-final class FeedText {
+public final class FeedText {
     private FeedText() {}
 
     static final int TITLE_MAX = 220;
 
     /** One line of plain text: no tags, entities or runs of spaces; bounded length. */
-    static String clean(String s) {
+    public static String clean(String s) {
         if (s == null) return "";
         s = s.replaceAll("<[^>]*>", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#039;", "'")
                 .replace("&#8217;", "’").replace("&#8216;", "‘").replace("&#8220;", "“").replace("&#8221;", "”")
@@ -23,7 +23,7 @@ final class FeedText {
     }
 
     /** The link only if it's a plain https URL (no credentials, bounded length); otherwise "". */
-    static String safeLink(String s) {
+    public static String safeLink(String s) {
         if (s == null) return "";
         s = s.trim();
         if (s.length() > 600 || !s.startsWith("https://") || s.matches(".*[\\s\"<>].*")) return "";
@@ -37,7 +37,7 @@ final class FeedText {
     }
 
     /** "bleepingcomputer.com" (shown under the list so you know where a link goes). */
-    static String domain(String link) {
+    public static String domain(String link) {
         try {
             String host = new URL(link).getHost();
             return host.startsWith("www.") ? host.substring(4) : host;
@@ -46,7 +46,7 @@ final class FeedText {
         }
     }
 
-    static long parseDate(String s) {
+    public static long parseDate(String s) {
         if (s == null) return 0;
         s = s.trim();
         for (String pattern : new String[] {"EEE, dd MMM yyyy HH:mm:ss Z", "EEE, d MMM yyyy HH:mm:ss Z",

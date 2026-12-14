@@ -1,4 +1,4 @@
-package io.hestia.tv;
+package io.hestia.tv.network;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -14,10 +14,10 @@ import java.util.HashSet;
 import java.util.Set;
 
 /** Fixed HTTPS origins, no redirects, bounded payloads and read deadlines. */
-final class Net {
+public final class Net {
     private Net() {}
-    static final int JSON_LIMIT = 2 * 1024 * 1024;
-    static final int IMAGE_LIMIT = 16 * 1024 * 1024;
+    public static final int JSON_LIMIT = 2 * 1024 * 1024;
+    public static final int IMAGE_LIMIT = 16 * 1024 * 1024;
     private static final Set<String> HOSTS = new HashSet<>(Arrays.asList(
             "api.open-meteo.com", "www.bing.com",
             // Cybersecurity RSS feeds (News)
@@ -37,11 +37,11 @@ final class Net {
         return c;
     }
 
-    static String json(String address) throws IOException {
+    public static String json(String address) throws IOException {
         return text(address, "application/json");
     }
 
-    static String feed(String address) throws IOException {
+    public static String feed(String address) throws IOException {
         return text(address, "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8");
     }
 
@@ -65,7 +65,7 @@ final class Net {
     }
 
     /** Saves the response body to `target` through a temporary file: a partial download never replaces it. */
-    static void download(String address, File target, int limit) throws IOException {
+    public static void download(String address, File target, int limit) throws IOException {
         File part = new File(target.getPath() + ".part");
         HttpURLConnection c = open(address);
         try {
@@ -84,7 +84,7 @@ final class Net {
         }
     }
 
-    static String safeError(Exception e) {
+    public static String safeError(Exception e) {
         String m = e.getMessage();
         return m != null && m.matches("HTTP [0-9]{3}") ? m
                 : "Network/data error (" + e.getClass().getSimpleName() + ")";

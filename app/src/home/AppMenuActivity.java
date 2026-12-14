@@ -46,13 +46,15 @@ public class AppMenuActivity extends PanelActivity {
         Intent launch = HomeApps.launchIntent(getPackageManager(), pkg);
         if (launch != null) {
             list.add(new Entry("play", Ui.tr("Abrir", "Open"), "", false, () -> {
-                HomeApps.recordLaunch(this, pkg);
-                if (launch(launch)) finish();
+                if (launch(launch)) {
+                    HomeApps.recordLaunch(this, pkg);
+                    finish();
+                }
             }));
         }
         if (at < 0) {
             list.add(new Entry("sparkles", Ui.tr("Adicionar aos favoritos", "Add to favorites"), "", false, () -> {
-                if (favorites.size() < HomeApps.MAX_FAVORITES) favorites.add(pkg);
+                if (!HomeApps.addFavorite(this, favorites, pkg)) return;
                 HomeApps.setFavorites(this, favorites);
                 finish();
             }));

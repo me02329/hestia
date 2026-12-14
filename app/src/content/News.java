@@ -1,5 +1,9 @@
 package io.hestia.tv;
 
+import io.hestia.tv.core.RefreshGate;
+import io.hestia.tv.network.FeedText;
+import io.hestia.tv.network.Net;
+
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
@@ -65,7 +69,7 @@ final class News {
     private final List<Listener> listeners = new ArrayList<>();
     private volatile List<Headline> all = new ArrayList<>();
     private volatile long fetchedAt;
-    private volatile boolean fetching;
+    private final RefreshGate refresh = new RefreshGate();
 
     private News(Context c) {
         prefs = c.getSharedPreferences("news", Context.MODE_PRIVATE);
@@ -105,27 +109,34 @@ final class News {
 
     void refreshIfStale() {
         long now = System.currentTimeMillis();
-        if (fetching || (now - fetchedAt < EVERY && now >= fetchedAt)) return;
-        fetching = true;
+        if (now - fetchedAt < EVERY && now >= fetchedAt) return;
+        if (!refresh.begin(android.os.SystemClock.elapsedRealtime())) return;
         io.execute(() -> {
+            boolean success = false;
             try {
-                fetch();
+                success = fetch();
             } finally {
-                fetching = false;
+                refresh.finish(android.os.SystemClock.elapsedRealtime(), success);
             }
         });
     }
 
-    private void fetch() {
+    private boolean fetch() {
         List<Headline> found = new ArrayList<>();
+        Set<String> updated = new HashSet<>();
         for (String[] feed : FEEDS) {
             try {
-                found.addAll(parseFeed(Net.feed(feed[1]), feed[0]));
+                List<Headline> items = parseFeed(Net.feed(feed[1]), feed[0]);
+                if (!items.isEmpty()) updated.add(feed[0]);
+                found.addAll(items);
             } catch (Exception e) {
                 AppLog.w("news " + feed[0] + ": " + Net.safeError(e));
             }
         }
-        if (found.isEmpty()) return;
+        if (found.isEmpty()) return false;
+        for (Headline old : all) {
+            if (!updated.contains(old.source) && System.currentTimeMillis() - old.at <= 2 * DAY) found.add(old);
+        }
         Collections.sort(found, (a, b) -> Long.compare(b.at, a.at));
         List<Headline> unique = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -144,6 +155,7 @@ final class News {
         }
         prefs.edit().putString("items", cache.toString()).putLong("at", fetchedAt).apply();
         main.post(() -> { for (Listener l : new ArrayList<>(listeners)) l.onNews(); });
+        return true;
     }
 
     /** RSS 2.0 items (title + pubDate); Atom entries (title + updated/published) as a fallback. */

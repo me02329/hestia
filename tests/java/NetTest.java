@@ -1,4 +1,4 @@
-package io.hestia.tv;
+package io.hestia.tv.network;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;

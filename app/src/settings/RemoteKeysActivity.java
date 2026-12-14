@@ -30,8 +30,9 @@ public class RemoteKeysActivity extends PanelActivity {
         List<Entry> list = new ArrayList<>();
         String key = key();
         if (key == null) {
+            List<RemoteKeys.Choice> choices = RemoteKeys.choices(this);
             for (String k : RemoteKeys.KEYS) {
-                list.add(new Entry("gamepad", RemoteKeys.keyName(k), RemoteKeys.label(this, RemoteKeys.get(this, k)), false,
+                list.add(new Entry("gamepad", RemoteKeys.keyName(k), RemoteKeys.label(choices, RemoteKeys.get(this, k)), false,
                         () -> startActivity(new Intent(this, RemoteKeysActivity.class).putExtra(EXTRA_KEY, k))));
             }
             return list;

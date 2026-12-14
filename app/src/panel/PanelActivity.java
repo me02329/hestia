@@ -1,6 +1,7 @@
 package io.hestia.tv;
 
-import android.app.Activity;
+import io.hestia.tv.core.Navigation;
+
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Canvas;
@@ -23,13 +24,18 @@ import java.util.List;
  * D-pad up/down, OK runs the action, Back closes. Subclasses give the entries; the quick panel sits on the right,
  * the app menu in the middle.
  */
-abstract class PanelActivity extends Activity {
+abstract class PanelActivity extends HestiaActivity {
     static final class Entry {
-        final String symbol, label, detail;
+        final String id, symbol, label, detail;
         final Runnable action;
         final boolean dim;
 
         Entry(String symbol, String label, String detail, boolean dim, Runnable action) {
+            this(symbol + "/" + label, symbol, label, detail, dim, action);
+        }
+
+        Entry(String id, String symbol, String label, String detail, boolean dim, Runnable action) {
+            this.id = id;
             this.symbol = symbol;
             this.label = label;
             this.detail = detail == null ? "" : detail;
@@ -66,9 +72,16 @@ abstract class PanelActivity extends Activity {
         view.setEntries(entries());   // the state may have changed (an input plugged in, a favorite added)
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (view.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+    @Override void resetKeys() {
+        super.resetKeys();
+        if (view != null) {
+            view.ok.clear();
+            view.shortcut.clear();
+        }
+    }
+
+    @Override boolean handleKey(KeyEvent event) {
+        return view.onKey(event);
     }
 
     /** Optional card above the list (the quick panel's player): its height, 0 for none. */
@@ -77,14 +90,36 @@ abstract class PanelActivity extends Activity {
     }
 
     /** Buttons in that card, moved through with left/right; up from the first entry reaches them. */
-    int headerButtons() {
+    int buttonMask() {
         return 0;
     }
 
     void drawHeader(Canvas c, RectF area, int focusedButton) {
     }
 
+    String headerLabel(int index) {
+        return "";
+    }
+
     void onHeaderButton(int index) {
+    }
+
+    void restoreEntry(String symbol) {
+        for (int i = 0; i < view.entries.size(); i++) {
+            if (symbol.equals(view.entries.get(i).symbol)) {
+                view.focus = i;
+                view.retarget(true);
+                return;
+            }
+        }
+    }
+
+    void cancelSelection() {
+        view.ok.clear();
+    }
+
+    void describeSelection() {
+        view.describeFocus();
     }
 
     void invalidatePanel() {
@@ -98,10 +133,16 @@ abstract class PanelActivity extends Activity {
 
     /** Starts an activity from the panel; on failure says so instead of closing silently. */
     boolean launch(Intent intent) {
+        return launch(intent, null, true);
+    }
+
+    boolean launch(Intent intent, Intent fallback, boolean newTask) {
         try {
-            startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (newTask) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
             return true;
         } catch (ActivityNotFoundException | SecurityException e) {
+            if (fallback != null) return launch(fallback, null, newTask);
             Toast.makeText(this, Ui.tr("Indisponível nesta TV.", "Not available on this TV."), Toast.LENGTH_SHORT).show();
             return false;
         }
@@ -113,14 +154,16 @@ abstract class PanelActivity extends Activity {
         private final PanelActivity activity;
         private final RectF panel = new RectF(), rect = new RectF();
         private final Paint glass = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint shade = new Paint(), titlePaint, subPaint;
-        private final TextPaint label, detail;
+        private final Paint shade = new Paint(), subPaint;
+        private final TextPaint label, detail, titlePaint;
         private final List<Spring> pop = new ArrayList<>();
         private final Spring scroll = new Spring(0.4f, 1f, 0), appear = new Spring(0.32f, 0.9f, 0);
         private List<Entry> entries = new ArrayList<>();
         private int focus, headerFocus = 1;   // focus -1: the header's buttons
         private boolean hadHeader;
-        private boolean framePending, okDown, detached;
+        private final ShortcutPress shortcut = new ShortcutPress();
+        private boolean framePending, detached;
+        private final ShortcutPress ok = new ShortcutPress();
         private long lastNanos;
         private float k = 1;
 
@@ -131,7 +174,7 @@ abstract class PanelActivity extends Activity {
             glass.setColor(0xF0161820);
             glass.setShadowLayer(40, 0, 0, 0xCC000000);
             shade.setColor(0x80000000);
-            titlePaint = Ui.text(Ui.displaySemibold, 44, Color.WHITE);
+            titlePaint = new TextPaint(Ui.text(Ui.displaySemibold, 44, Color.WHITE));
             subPaint = Ui.text(Ui.regular, 26, 0xB3FFFFFF);
             label = new TextPaint(Ui.text(Ui.medium, 32, Color.WHITE));
             detail = new TextPaint(Ui.text(Ui.regular, 24, 0x99FFFFFF));
@@ -151,13 +194,24 @@ abstract class PanelActivity extends Activity {
         }
 
         void setEntries(List<Entry> list) {
+            int match = -1;
+            if (focus >= 0 && focus < entries.size()) {
+                Entry old = entries.get(focus);
+                for (int i = 0; i < list.size(); i++) {
+                    Entry next = list.get(i);
+                    if (next.id.equals(old.id)) {
+                        match = i;
+                        break;
+                    }
+                }
+            }
+            int buttons = activity.buttonMask();
+            ok.clear();
+            focus = Navigation.restore(focus, entries.size(), match, list.size(), buttons != 0);
+            headerFocus = Navigation.playerButton(buttons, hadHeader ? headerFocus : 1, 0);
+            hadHeader = buttons != 0;
             entries = list;
             while (pop.size() < list.size()) pop.add(new Spring(0.26f, 0.85f, 0));
-            boolean header = activity.headerButtons() > 0;
-            if (header && !hadHeader) focus = -1;   // a player appeared: start on play/pause
-            hadHeader = header;
-            focus = Math.max(header ? -1 : 0, Math.min(focus, list.size() - 1));
-            headerFocus = Math.min(headerFocus, Math.max(0, activity.headerButtons() - 1));
             retarget(true);
         }
 
@@ -188,7 +242,7 @@ abstract class PanelActivity extends Activity {
             }
             glass.setAlpha(Math.round(240 * a));
             c.drawRoundRect(panel, 36, 36, glass);
-            c.drawText(TextUtils.ellipsize(activity.title(), new TextPaint(titlePaint), PANEL_W - 2 * PAD,
+            c.drawText(TextUtils.ellipsize(activity.title(), titlePaint, PANEL_W - 2 * PAD,
                     TextUtils.TruncateAt.END).toString(), panel.left + PAD, panel.top + 92, titlePaint);
             if (!activity.subtitle().isEmpty()) {
                 c.drawText(activity.subtitle(), panel.left + PAD, panel.top + 140, subPaint);
@@ -222,14 +276,24 @@ abstract class PanelActivity extends Activity {
             float right = rect.right - 28;
             if (!e.detail.isEmpty()) {
                 detail.setColor(f > 0.5f ? 0x991C1C1E : 0x99FFFFFF);
-                c.drawText(e.detail, right, rect.centerY() + Ui.halfCap(detail), detail);
-                right -= detail.measureText(e.detail) + 24;
+                String value = TextUtils.ellipsize(e.detail, detail, PANEL_W * 0.36f, TextUtils.TruncateAt.END).toString();
+                c.drawText(value, right, rect.centerY() + Ui.halfCap(detail), detail);
+                right -= detail.measureText(value) + 24;
             }
             c.drawText(TextUtils.ellipsize(e.label, label, right - rect.left - 96, TextUtils.TruncateAt.END).toString(),
                     rect.left + 96, rect.centerY() + Ui.halfCap(label), label);
         }
 
+        private void describeFocus() {
+            if (focus == -1) setContentDescription(activity.headerLabel(headerFocus));
+            else if (focus < entries.size()) {
+                Entry entry = entries.get(focus);
+                setContentDescription(entry.label + " " + entry.detail);
+            } else setContentDescription(null);
+        }
+
         private void retarget(boolean snap) {
+            describeFocus();
             for (int i = 0; i < pop.size(); i++) {
                 Spring s = pop.get(i);
                 s.target = i == focus ? 1 : 0;
@@ -262,9 +326,11 @@ abstract class PanelActivity extends Activity {
 
         boolean onKey(KeyEvent e) {
             boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+            if (down && e.getKeyCode() >= KeyEvent.KEYCODE_DPAD_UP
+                    && e.getKeyCode() <= KeyEvent.KEYCODE_DPAD_RIGHT) ok.clear();
             switch (e.getKeyCode()) {
                 case KeyEvent.KEYCODE_DPAD_UP:
-                    if (down && focus > (activity.headerButtons() > 0 ? -1 : 0)) { focus--; retarget(false); }
+                    if (down && focus > (activity.buttonMask() > 0 ? -1 : 0)) { focus--; retarget(false); }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_DOWN:
                     if (down && focus < entries.size() - 1) { focus++; retarget(false); }
@@ -273,26 +339,22 @@ abstract class PanelActivity extends Activity {
                 case KeyEvent.KEYCODE_DPAD_RIGHT:
                     if (down && focus == -1) {
                         int dx = e.getKeyCode() == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
-                        headerFocus = Math.max(0, Math.min(activity.headerButtons() - 1, headerFocus + dx));
+                        headerFocus = Navigation.playerButton(activity.buttonMask(), headerFocus, dx);
+                        describeFocus();
                         invalidate();
                     }
                     return true;
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (down) {
-                        if (e.getRepeatCount() == 0) okDown = true;
-                    } else {
-                        if (okDown && !e.isCanceled()) {
-                            if (focus == -1) activity.onHeaderButton(headerFocus);
-                            else if (focus < entries.size()) entries.get(focus).action.run();
-                        }
-                        okDown = false;
+                    if (ok.released(e)) {
+                        if (focus == -1) activity.onHeaderButton(headerFocus);
+                        else if (focus < entries.size()) entries.get(focus).action.run();
                     }
                     return true;
                 case KeyEvent.KEYCODE_NOTIFICATION:
                 case KeyEvent.KEYCODE_SETTINGS:
-                    if (!down) activity.finish();   // the same button closes the panel
+                    if (shortcut.released(e)) activity.finish();   // the same button closes the panel
                     return true;
                 default:
                     return false;   // Back closes (the system finishes the activity)

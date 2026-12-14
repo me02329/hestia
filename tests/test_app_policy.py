@@ -39,37 +39,37 @@ class AppPolicyTests(unittest.TestCase):
         for path in (ROOT / "app/src").rglob("*.java"):
             for forbidden in ("new Socket(", "new ProcessBuilder(", "Runtime.getRuntime()", "pm disable-user",
                               "127.0.0.1", "class Adb", "WRITE_SECURE_SETTINGS"):
-                self.assertNotIn(forbidden, path.read_text(), str(path))
+                self.assertNotIn(forbidden, path.read_text(encoding="utf-8"), str(path))
 
     def test_network_boundaries_with_real_jvm(self):
-        local = next((p for p in (Path.home() / ".local/share/hestia/jdk17",
-                                  Path.home() / ".local/share/free-my-tv/jdk17") if p.exists()),
-                     Path.home() / ".local/share/hestia/jdk17")
-        java_home = Path(os.environ.get("JAVA_HOME", str(local)))
-        javac = str(java_home / "bin/javac") if (java_home / "bin/javac").exists() else shutil.which("javac")
-        java = str(java_home / "bin/java") if (java_home / "bin/java").exists() else shutil.which("java")
-        self.assertTrue(javac and java, "JDK required for network boundary tests")
-        with tempfile.TemporaryDirectory() as directory:
-            subprocess.run([javac, "-d", directory, str(ROOT / "app/src/io/hestia/tv/Net.java"),
-                            str(ROOT / "tests/java/NetTest.java")], check=True, capture_output=True, text=True)
-            result = subprocess.run([java, "-cp", directory, "io.hestia.tv.NetTest"],
-                                    check=True, capture_output=True, text=True)
-            self.assertIn("checks passed", result.stdout)
+        self.run_java_tests("network")
 
-    def test_feed_text_with_real_jvm(self):
+    def test_core_without_android_or_network(self):
+        self.run_java_tests("core")
+
+    def run_java_tests(self, layer):
         local = next((p for p in (Path.home() / ".local/share/hestia/jdk17",
                                   Path.home() / ".local/share/free-my-tv/jdk17") if p.exists()),
                      Path.home() / ".local/share/hestia/jdk17")
         java_home = Path(os.environ.get("JAVA_HOME", str(local)))
         javac = str(java_home / "bin/javac") if (java_home / "bin/javac").exists() else shutil.which("javac")
         java = str(java_home / "bin/java") if (java_home / "bin/java").exists() else shutil.which("java")
-        self.assertTrue(javac and java, "JDK required for feed text tests")
+        self.assertTrue(javac and java, f"JDK required for {layer} tests")
+        sources = sorted((ROOT / "app/src" / layer).glob("*.java"))
+        tests = sorted(p for p in (ROOT / "tests/java").glob("*Test.java")
+                       if p.read_text(encoding="utf-8").startswith(f"package io.hestia.tv.{layer};"))
+        self.assertTrue(sources and tests)
         with tempfile.TemporaryDirectory() as directory:
-            subprocess.run([javac, "-d", directory, str(ROOT / "app/src/io/hestia/tv/FeedText.java"),
-                            str(ROOT / "tests/java/FeedTextTest.java")], check=True, capture_output=True, text=True)
-            result = subprocess.run([java, "-cp", directory, "io.hestia.tv.FeedTextTest"],
-                                    check=True, capture_output=True, text=True)
-            self.assertIn("checks passed", result.stdout)
+            # Empty classpath prevents an accidental dependency on Android, another layer or old builds.
+            subprocess.run([javac, "--release", "8", "-encoding", "UTF-8", "-classpath", directory,
+                            "-d", directory, *sources], check=True)
+            subprocess.run([javac, "-encoding", "UTF-8", "-classpath", directory, "-d", directory, *tests],
+                           check=True)
+            for test in tests:
+                with self.subTest(suite=test.stem):
+                    result = subprocess.run([java, "-cp", directory, f"io.hestia.tv.{layer}.{test.stem}"],
+                                            check=True, stdout=subprocess.PIPE, text=True)
+                    self.assertIn("checks passed", result.stdout)
 
 
 if __name__ == "__main__":

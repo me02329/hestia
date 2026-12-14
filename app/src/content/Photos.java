@@ -1,5 +1,8 @@
 package io.hestia.tv;
 
+import io.hestia.tv.core.RefreshGate;
+import io.hestia.tv.network.Net;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -64,7 +67,7 @@ final class Photos {
     private final List<Listener> listeners = new ArrayList<>();
     private volatile List<Photo> photos = new ArrayList<>();
     private volatile long fetchedAt;
-    private volatile boolean fetching;
+    private final RefreshGate refresh = new RefreshGate();
 
     private Photos(Context c) {
         dir = new File(c.getFilesDir(), "photos");
@@ -91,20 +94,23 @@ final class Photos {
 
     void refreshIfStale() {
         long now = System.currentTimeMillis();
-        if (fetching || (now - fetchedAt < EVERY && now >= fetchedAt && !photos.isEmpty())) return;
-        fetching = true;
+        if (now - fetchedAt < EVERY && now >= fetchedAt && !photos.isEmpty()) return;
+        if (!refresh.begin(android.os.SystemClock.elapsedRealtime())) return;
         io.execute(() -> {
+            boolean success = false;
             try {
-                fetch();
+                // The initial index read is queued on this same executor.
+                long age = System.currentTimeMillis() - fetchedAt;
+                success = (age >= 0 && age < EVERY && !photos.isEmpty()) || fetch();
             } catch (Exception e) {
                 AppLog.w("photos: " + Net.safeError(e));
             } finally {
-                fetching = false;
+                refresh.finish(android.os.SystemClock.elapsedRealtime(), success);
             }
         });
     }
 
-    private void fetch() throws Exception {
+    private boolean fetch() throws Exception {
         String market = Locale.getDefault().getLanguage() + "-" + Locale.getDefault().getCountry();
         if (!market.matches("[a-z]{2}-[A-Z]{2}")) market = "en-US";
         JSONArray found = new JSONArray();
@@ -118,9 +124,10 @@ final class Photos {
                 String id = base.substring("/th?id=".length());
                 if (!seen.add(id)) continue;
                 File f = new File(dir, id + ".jpg");
-                if (!f.exists()) {
+                if (!validImage(f)) {
                     try {
                         Net.download("https://www.bing.com" + base + "_1920x1080.jpg", f, Net.IMAGE_LIMIT);
+                        if (!validImage(f)) continue;
                     } catch (IOException e) {
                         AppLog.w("photo " + id + ": " + e.getMessage());
                         continue;
@@ -130,12 +137,14 @@ final class Photos {
                         .put("credit", o.optString("copyright")));
             }
         }
-        if (found.length() == 0) return;
-        fetchedAt = System.currentTimeMillis();
-        write(new File(dir, "index.json"), new JSONObject().put("at", fetchedAt).put("photos", found).toString());
+        if (found.length() == 0) return false;
+        long at = System.currentTimeMillis();
+        write(new File(dir, "index.json"), new JSONObject().put("at", at).put("photos", found).toString());
+        fetchedAt = at;
         photos = parse(found);
         prune();
         notifyListeners();
+        return true;
     }
 
     private List<Photo> parse(JSONArray list) {
@@ -146,7 +155,7 @@ final class Photos {
             String id = o.optString("id");
             if (!id.matches("[A-Za-z0-9._-]{1,120}")) continue;
             File f = new File(dir, id + ".jpg");
-            if (f.exists()) out.add(new Photo(f, o.optString("title"), o.optString("credit")));
+            if (validImage(f)) out.add(new Photo(f, o.optString("title"), o.optString("credit")));
         }
         return out;
     }
@@ -172,6 +181,14 @@ final class Photos {
 
     private void notifyListeners() {
         main.post(() -> { for (Listener l : new ArrayList<>(listeners)) l.onPhotos(); });
+    }
+
+    private static boolean validImage(File f) {
+        if (!f.isFile() || f.length() == 0 || f.length() > Net.IMAGE_LIMIT) return false;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getPath(), bounds);
+        return bounds.outWidth > 0 && bounds.outWidth <= 4096 && bounds.outHeight > 0 && bounds.outHeight <= 4096;
     }
 
     /** Decodes and center-crops the photo to exactly w × h (background thread). */

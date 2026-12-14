@@ -1,6 +1,7 @@
 package io.hestia.tv;
 
-import android.app.Activity;
+import io.hestia.tv.network.FeedText;
+
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -34,7 +35,7 @@ import java.util.concurrent.Executors;
  * (an https link from the feed, nothing else), Back returns home. Drawn like the settings: the photo of the day,
  * darkened, behind a list.
  */
-public class NewsActivity extends Activity {
+public class NewsActivity extends HestiaActivity {
     static final String EXTRA_TITLE = "title";   // the headline that was on the home screen: focused first
 
     private NewsView view;
@@ -47,9 +48,13 @@ public class NewsActivity extends Activity {
         setContentView(view);
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (view.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+    @Override void resetKeys() {
+        super.resetKeys();
+        if (view != null) view.ok.clear();
+    }
+
+    @Override boolean handleKey(KeyEvent event) {
+        return view.onKey(event);
     }
 
     /** The article in a real browser: the default one if it isn't Android's empty "stub", otherwise the first other. */
@@ -61,17 +66,26 @@ public class NewsActivity extends Activity {
         Intent view = new Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         PackageManager pm = getPackageManager();
-        for (ResolveInfo ri : pm.queryIntentActivities(view, 0)) {
-            String pkg = ri.activityInfo.packageName;
-            if (!pkg.equals("com.android.tv.frameworkpackagestubs")) {
-                view.setPackage(pkg);
-                break;
+        ResolveInfo preferred = pm.resolveActivity(view, PackageManager.MATCH_DEFAULT_ONLY);
+        String stub = "com.android.tv.frameworkpackagestubs";
+        // Keep Android's default or chooser unless the TV resolves to its empty placeholder.
+        if (preferred != null && preferred.activityInfo != null && stub.equals(preferred.activityInfo.packageName)) {
+            for (ResolveInfo ri : pm.queryIntentActivities(view, PackageManager.MATCH_DEFAULT_ONLY)) {
+                if (ri.activityInfo == null || stub.equals(ri.activityInfo.packageName)) continue;
+                if (tryOpen(new Intent(view).setPackage(ri.activityInfo.packageName))) return;
             }
+        } else if (tryOpen(view)) {
+            return;
         }
+        Toast.makeText(this, Ui.tr("Nenhum navegador instalado.", "No web browser installed."), Toast.LENGTH_LONG).show();
+    }
+
+    private boolean tryOpen(Intent intent) {
         try {
-            startActivity(view);
+            startActivity(intent);
+            return true;
         } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(this, Ui.tr("Nenhum navegador instalado.", "No web browser installed."), Toast.LENGTH_LONG).show();
+            return false;
         }
     }
 
@@ -86,7 +100,8 @@ public class NewsActivity extends Activity {
         private final Handler handler = new Handler(Looper.getMainLooper());
         private final RectF rect = new RectF();
         private int focus;
-        private boolean framePending, okDown;
+        private boolean framePending;
+        private final ShortcutPress ok = new ShortcutPress();
         private long lastNanos;
         private float k = 1;
         private Bitmap photo;
@@ -123,6 +138,10 @@ public class NewsActivity extends Activity {
                 LOADER.execute(() -> {
                     final Bitmap b = Photos.load(p.file, (int) W, (int) H);
                     handler.post(() -> {
+                        if (activity.isDestroyed() || activity.isFinishing()) {
+                            if (b != null) b.recycle();
+                            return;
+                        }
                         photo = b;
                         invalidate();
                     });
@@ -184,6 +203,8 @@ public class NewsActivity extends Activity {
         }
 
         private void retarget(boolean snap) {
+            ok.clear();
+            if (focus < items.size()) setContentDescription(items.get(focus).title);
             for (int i = 0; i < pop.size(); i++) {
                 Spring s = pop.get(i);
                 s.target = i == focus ? 1 : 0;
@@ -228,12 +249,7 @@ public class NewsActivity extends Activity {
                 case KeyEvent.KEYCODE_DPAD_CENTER:
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    if (down) {
-                        if (e.getRepeatCount() == 0) okDown = true;
-                    } else {
-                        if (okDown && !e.isCanceled() && focus < items.size()) activity.openLink(items.get(focus).link);
-                        okDown = false;
-                    }
+                    if (ok.released(e) && focus < items.size()) activity.openLink(items.get(focus).link);
                     return true;
                 default:
                     return false;   // Back leaves (the system finishes the activity)

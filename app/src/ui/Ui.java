@@ -172,6 +172,8 @@ final class Ui {
     private static final java.util.Map<String, String> FR = new java.util.HashMap<>();
     static {
         String[][] pairs = {
+            {"No apps available", "Aucune application disponible"},
+            {"Remove a favorite to add another.", "Retire un favori pour en ajouter un autre."},
             {"Add to favorites", "Ajouter aux favoris"}, {"All apps", "Toutes les apps"},
             {"Android's own selection", "Sélection d’Android"}, {"App info", "Infos de l’app"}, {"Apps", "Apps"},
             {"Choose the default", "Choisir l’accueil par défaut"}, {"Cyber news", "Actus cyber"},

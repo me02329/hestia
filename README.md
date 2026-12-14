@@ -58,6 +58,7 @@ Hestia, déesse grecque du **foyer**, remplace l’accueil Google TV par un écr
 | 🎛️ **Panneau rapide** | Lecteur (pochette, progression, ⏮ ⏯ ⏭), sources, image, son, réseau, accessoires |
 | 📋 **Menu d’app** | Appui long OK : favoris, déplacer, masquer, infos, Play Store, désinstaller |
 | 🌙 **Économiseur** | Diaporama 45 s par photo, zoom lent, heure, météo et une actu |
+| 🎵 **Veille et lecture** | Tant qu’un écran Hestia est au premier plan, il maintient l’écran allumé pendant la lecture locale, y compris Spotify en arrière-plan. |
 | 🌍 **Langues** | Français, English, Português — automatique selon la TV |
 
 ### 🎮 Télécommande
@@ -114,18 +115,33 @@ temperature=C      # C, F ou auto
 ## 🗺️ Le code en bref
 
 ```
-app/src/io/hestia/tv/
-├── HomeView.java            écran d’accueil (rangées, focus, fondu des bords, actus)
-├── QuickPanelActivity       panneau rapide + lecteur média   ← PanelActivity (panneaux réutilisables)
-├── SettingsActivity         réglages, grilles favoris / apps masquées
-├── DreamView · Screensaver  économiseur
-├── Photos · News · HomeData photo du jour, actus RSS, météo (cache disque, rafraîchis si visibles)
-├── RemoteKeys(+Service)     touches de la télécommande
-└── Net · FeedText           frontière réseau et validation des flux (sans Android, testées sur JVM)
-tools/  tv_safe.py · vectorize_logo.py · make_hestia_art.py · make_symbols.py
+app/src/
+├── core/          sélection, navigation, répétitions, veille, délais de reprise
+├── network/       requêtes HTTPS et validation des flux
+├── home/          accueil, catalogue des applications et entrées TV
+├── input/         raccourcis et service de télécommande
+├── panel/         panneaux et commandes du lecteur
+├── media/         observation des sessions Android
+├── settings/      réglages et configuration des touches
+├── content/       actualités, photos, météo et caches
+├── screensaver/   économiseur et diaporama
+├── platform/      cycle de vie Android, récupération et journal
+└── ui/            dessin, animations, sons et traductions
+tests/java/        scénarios JVM hors appareil
+tools/             déploiement, configuration et ressources
 ```
 
-Le paquet reste `io.hestia.tv` : le changer créerait une autre app et ferait perdre le rôle d’accueil.
+Le script de construction compile récursivement les sources de `app/src`. Leur emplacement est libre dans ce dépôt. Les composants Android conservent le paquet `io.hestia.tv` et leurs noms dans le manifeste. Les dossiers Android regroupent les fonctionnalités et partagent la visibilité interne du paquet.
+
+Les paquets `io.hestia.tv.core` et `io.hestia.tv.network` sont compilés séparément dans les tests, sans SDK Android et sans dépendance entre eux. Pour vérifier ces frontières avec le JDK 17, lancer `python3 -m unittest discover -s tests -p test_app_policy.py -v`.
+
+### Modifier l’accueil
+
+- [HomeActivity](app/src/home/HomeActivity.java) assemble la vue et le contrôleur, et gère la récupération.
+- [HomeController](app/src/home/HomeController.java) associe chaque appui à une cible et lance les actions.
+- [HomeFocus](app/src/core/HomeFocus.java) calcule la sélection et les positions de défilement. Les scénarios de changement de rangée et de catalogue sont dans [HomeFocusTest](tests/java/HomeFocusTest.java).
+- [HomeCatalog](app/src/home/HomeCatalog.java) écoute les changements de paquets et d’entrées HDMI. Il charge les rangées en arrière-plan et écarte les résultats périmés.
+- [HomeView](app/src/home/HomeView.java) affiche les rangées, anime les transitions et suit les contenus visibles.
 
 ## ⚠️ Limites
 

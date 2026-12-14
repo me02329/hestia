@@ -1,5 +1,36 @@
 # Audit technique et fonctionnel de Hestia
 
+Complément du 14 décembre 2026 sur Hestia 1.11-safe — [Télécommande, doubles déplacements et volet de réglages TCL](AUDIT-TELECOMMANDE.md).
+
+### État de la copie de travail au 14 décembre
+
+L’audit d’octobre reste un historique. Les changements locaux couvrent une partie de ses constats.
+
+- B2 — Les favoris qui ne peuvent plus être ouverts ne prennent plus de place. La prochaine modification de la liste enregistre uniquement les favoris disponibles à ce moment.
+- B3 — Vérification du poids et des dimensions des photos en cache et après téléchargement. Un en-tête lisible ne suffit pas à garantir que tous les pixels pourront être décodés.
+- B5 — Le panneau suit les sessions actives, privilégie la lecture locale, ignore les commandes indisponibles et annule une validation en cours quand la session change. Le suivi s’arrête à la pause de l’activité.
+- B6 — Conservation des titres récents des sources indisponibles, dans la limite globale de 40 titres. Les échecs complets des actualités, photos ou prévisions déclenchent des délais de reprise indépendants de 1, 2, 4, 8 puis 15 minutes.
+- B7 — Les articles suivent le choix du navigateur par Android. Si la TV désigne son application factice, Hestia essaie les autres applications compatibles.
+- A1 et A2 — Les résultats obsolètes de chargement des rangées et de la grille sont ignorés. La navigation verticale se base sur la position finale du défilement. Le menu des touches prépare une seule liste sans générer les images des cartes.
+- A3 — La sélection courante est décrite sur l’accueil, les réglages, les panneaux et les actualités. Les cartes Canvas n’ont pas encore chacune un nœud d’accessibilité indépendant.
+- Le cache partagé des cartes est limité à 4–16 Mio selon la mémoire annoncée. Les vues visibles conservent leurs propres références. Les réglages sortent les lectures de stockage et de version de la boucle de dessin.
+
+Validation locale avec la configuration d’exemple, compilation Android 34, assemblage et alignement d’un APK non signé, trois vérifications de politique Android et sept scénarios JVM regroupés en deux suites. Les transitions de fenêtres, la mémoire et le temps de rendu sur la TCL restent à mesurer.
+
+### Vérifications avant diffusion
+
+| Parcours sur la TCL | Résultat attendu |
+|---|---|
+| Alterner Spotify et une application vidéo avec le panneau ouvert | La lecture active remplace la session en pause. Un OK en cours ne commande pas le nouveau lecteur. |
+| Brancher puis débrancher une source pendant la navigation | L’état HDMI change. La ligne sélectionnée reste stable si elle existe toujours. |
+| Enchaîner les retours entre Image, Son et le contenu | Le panneau se masque sous le volet natif et la sélection revient sur la rubrique quittée. |
+| Laisser Spotify jouer au-delà du délai habituel, puis le mettre en pause | L’accueil reste visible pendant la lecture. Le délai normal redevient applicable ensuite. |
+| Répéter 30 cycles accueil, réglages, aperçu et retour, puis laisser tourner deux heures | Contrôler la mémoire après stabilisation, les images lentes, les erreurs et la réactivité des touches. |
+
+Le [plan du code](README.md) décrit le nouveau découpage. Les liens de l’audit historique pointent vers les fichiers actuels.
+
+## Audit initial
+
 Date : 22 octobre 2026. Référence auditée : commit `d5c112c`, version `1.11-safe`.
 
 Ce document restitue l'audit du code, de l'architecture, du build, des tests et des fonctionnalités. Il constitue un état des lieux et un backlog ; les problèmes ci-dessous ne sont pas encore corrigés. Le formatage et les outils de lint sont hors périmètre.
@@ -59,7 +90,7 @@ Les favoris enregistrés conservent les paquets désinstallés. La sélection ne
 
 **Validation attendue :** enregistrer dix favoris, désinstaller l'un d'eux, puis ajouter un remplaçant ; couvrir également la réinstallation.
 
-Sources : [HomeApps.java](app/src/io/hestia/tv/HomeApps.java), `favorites()` ; [SettingsActivity.java](app/src/io/hestia/tv/SettingsActivity.java), `activate()` ; [AppMenuActivity.java](app/src/io/hestia/tv/AppMenuActivity.java).
+Sources : [HomeApps.java](app/src/home/HomeApps.java), `favorites()` ; [SettingsActivity.java](app/src/settings/SettingsActivity.java), `activate()` ; [AppMenuActivity.java](app/src/home/AppMenuActivity.java).
 
 ### B3 — P2 — Une photo invalide peut rester dans le cache
 
@@ -71,7 +102,7 @@ Un corps HTTP 200 est enregistré sans vérifier qu'il contient une image décod
 
 **Validation attendue :** réponse HTML avec statut 200, image tronquée, dimensions excessives et réparation après retour d'une image valide.
 
-Sources : [Photos.java](app/src/io/hestia/tv/Photos.java), `fetch()` et `load()` ; [Net.java](app/src/io/hestia/tv/Net.java), `download()`.
+Sources : [Photos.java](app/src/content/Photos.java), `fetch()` et `load()` ; [Net.java](app/src/network/Net.java), `download()`.
 
 ### B4 — P2 — Les outils ne fonctionnent pas sous Windows natif
 
@@ -93,7 +124,7 @@ Sources : [tv_safe.py](tools/tv_safe.py), [generate_config.py](tools/generate_co
 
 **Validation attendue :** pause/reprise rapide du panneau, destruction de la session sélectionnée, apparition d'une session et coexistence de plusieurs lecteurs.
 
-Source : [QuickPanelActivity.java](app/src/io/hestia/tv/QuickPanelActivity.java), `findMedia()`, `releaseMedia()` et `mediaCallback`.
+Source : [QuickPanelActivity.java](app/src/panel/QuickPanelActivity.java), `findMedia()`, `releaseMedia()` et `mediaCallback`.
 
 ### B6 — P2 — Une panne partielle RSS remplace le cache global
 
@@ -105,7 +136,7 @@ Lorsqu'au moins un flux fournit des articles, le résultat remplace le cache glo
 
 **Validation attendue :** un flux disponible sur cinq, retour des sources, absence totale de réseau, expiration des anciens articles et déduplication.
 
-Source : [News.java](app/src/io/hestia/tv/News.java), `fetch()`.
+Source : [News.java](app/src/content/News.java), `fetch()`.
 
 ### B7 — P3 — Le navigateur par défaut peut être ignoré
 
@@ -117,7 +148,7 @@ Source : [News.java](app/src/io/hestia/tv/News.java), `fetch()`.
 
 **Validation attendue :** navigateur par défaut, plusieurs navigateurs, lien associé à une application, navigateur factice et absence de navigateur utilisable.
 
-Source : [NewsActivity.java](app/src/io/hestia/tv/NewsActivity.java), `openLink()`.
+Source : [NewsActivity.java](app/src/content/NewsActivity.java), `openLink()`.
 
 ## Architecture et stack
 
@@ -146,7 +177,7 @@ Une carte de 384 × 216 pixels en ARGB_8888 représente environ 324 Kio de pixel
 
 Prévoir annulation ou identifiant de génération, rejet des résultats obsolètes, cache borné en octets et libération sous pression mémoire. Définir clairement qui possède une image avant de partager les bitmaps ou d'appeler `recycle()`. Aucune fuite permanente n'a été démontrée pendant l'audit.
 
-Sources : [HomeView.java](app/src/io/hestia/tv/HomeView.java), [HomeApps.java](app/src/io/hestia/tv/HomeApps.java), [SettingsActivity.java](app/src/io/hestia/tv/SettingsActivity.java), [NewsActivity.java](app/src/io/hestia/tv/NewsActivity.java).
+Sources : [HomeView.java](app/src/home/HomeView.java), [HomeApps.java](app/src/home/HomeApps.java), [SettingsActivity.java](app/src/settings/SettingsActivity.java), [NewsActivity.java](app/src/content/NewsActivity.java).
 
 ### A3 — P2 — Ajouter la sémantique d'accessibilité des écrans Canvas
 
@@ -172,13 +203,13 @@ La traduction française dépend d'une table indexée par les phrases anglaises.
 
 Migrer vers des identifiants de ressources Android et des fichiers par langue, utilisables également depuis Canvas. Vérifier les changements de langue, les textes longs et la lisibilité à distance.
 
-Source : [Ui.java](app/src/io/hestia/tv/Ui.java), `tr()` et table `FR`.
+Source : [Ui.java](app/src/ui/Ui.java), `tr()` et table `FR`.
 
 ### A6 — P2 — Isoler les adaptations constructeur
 
 Les touches TCL, la sélection heuristique du tuner et les exclusions d'applications sont mêlées aux comportements génériques. Les regrouper derrière des composants d'intégration TV permettrait de tester les règles et de supporter d'autres modèles sans multiplier les exceptions dans l'interface.
 
-Sources : [HomeApps.java](app/src/io/hestia/tv/HomeApps.java), [HomeView.java](app/src/io/hestia/tv/HomeView.java), [RemoteKeysService.java](app/src/io/hestia/tv/RemoteKeysService.java).
+Sources : [HomeApps.java](app/src/home/HomeApps.java), [HomeView.java](app/src/home/HomeView.java), [RemoteKeysService.java](app/src/input/RemoteKeysService.java).
 
 ## Qualité du dépôt et livraison
 

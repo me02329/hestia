@@ -1,6 +1,7 @@
 package io.hestia.tv;
 
-import android.app.Activity;
+import io.hestia.tv.core.HomeFocus;
+
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -12,14 +13,12 @@ import android.graphics.RectF;
 import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
-import android.media.tv.TvInputManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Choreographer;
-import android.view.KeyEvent;
 import android.view.View;
 
 import java.util.ArrayList;
@@ -44,18 +43,15 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
     private static final float CARD_W = 320, CARD_H = 180, GAP = 36, RADIUS = 18, FOCUS_GROW = 0.1f;
     private static final long PHOTO_EVERY = 120_000, FADE_MS = 1_500, HEADLINE_EVERY = 12_000, HEADLINE_MS = 600;
     private static final float LOGO_TOP = 44, LOGO_H = 132;
-    /** The TV button of TCL remotes (scan 0x0c005b mapped by TCL's key layout; not an Android KEYCODE_ constant). */
-    private static final int KEYCODE_TCL_TV = 4001;
     /** Cards fade out over this width at the screen edges instead of being cut. */
     private static final float EDGE_FADE = 160;
 
-    /** One row: its title, cards, focused index and horizontal scroll. */
+    /** Rendering state for a row. HomeFocus owns the selected column and target offset. */
     private static final class Row {
         final String title;
         final List<HomeApps.Item> items;
         final List<Spring> pop = new ArrayList<>();
         final Spring scroll = new Spring(0.45f, 1f, 0);
-        int index;
 
         Row(String title, List<HomeApps.Item> items) {
             this.title = title;
@@ -64,24 +60,23 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         }
     }
 
-    private final Activity activity;
     private final HomeData data;
     private final Photos photos;
     private final News news;
     private List<News.Headline> headlines = new ArrayList<>();
     private int headline;
     private long headlineAt;
-    private boolean newsOn, newsFocus, okLong;
+    private boolean newsOn;
     private final Spring newsPop = new Spring(0.28f, 0.85f, 0);
-    private final Click click;
-    private final TvInputManager tvInputs;
+    private final HomeCatalog catalog;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final ExecutorService LOADER = Executors.newSingleThreadExecutor();
 
     private final List<Row> rows = new ArrayList<>();
-    private int row;
+    private final HomeFocus focus = new HomeFocus(CARD_W, GAP, W - 2 * MARGIN);
     private final Spring scrollY = new Spring(0.5f, 1f, 0);
-    private boolean running, framePending, okDown, backDown;
+    private boolean running, framePending;
+    private long photoVersion;
     private long lastNanos;
     private float k = 1;
 
@@ -108,24 +103,10 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
     private final android.graphics.Matrix cardMatrix = new android.graphics.Matrix();
     private final android.util.SparseArray<LinearGradient> cardShaders = new android.util.SparseArray<>();
 
-    private final TvInputManager.TvInputCallback inputCallback = new TvInputManager.TvInputCallback() {
-        @Override public void onInputStateChanged(String inputId, int state) { reload(); }
-        @Override public void onInputAdded(String inputId) { reload(); }
-        @Override public void onInputRemoved(String inputId) { reload(); }
-    };
-
-    /** Apps installed, updated or removed while the home screen is up: fresh cards and rows right away. */
-    private final android.content.BroadcastReceiver packages = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(Context c, android.content.Intent intent) {
-            if (intent.getData() != null) HomeApps.forget(intent.getData().getSchemeSpecificPart());
-            reload();
-        }
-    };
-
     private final Runnable rotate = new Runnable() {
         @Override public void run() {
             if (!running) return;
-            if (headlines.size() > 1 && !newsFocus) {
+            if (headlines.size() > 1 && !focus.onHeadline()) {
                 headline = (headline + 1) % headlines.size();
                 headlineAt = SystemClock.uptimeMillis();
                 schedule();
@@ -146,18 +127,15 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         }
     };
 
-    HomeView(Activity a) {
+    HomeView(Context a) {
         super(a);
-        activity = a;
         data = HomeData.get(a);
         photos = Photos.get(a);
         news = News.get(a);
-        click = new Click(a);
-        tvInputs = (TvInputManager) a.getSystemService(Context.TV_INPUT_SERVICE);
+        catalog = new HomeCatalog(a, this::setRows);
         logo = a.getDrawable(R.drawable.hestia_logo);
         setFocusable(true);
         makePaints();
-        setRows(HomeApps.shelf(a), inputsRow(a), othersRow(a));
     }
 
     // MARK: - Lifecycle (called by HomeActivity)
@@ -169,8 +147,8 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         data.addListener(this);
         photos.addListener(this);
         newsOn = News.enabled(getContext());
-        if (!newsOn && newsFocus) {   // headlines turned off in the settings while focused
-            newsFocus = false;
+        if (!newsOn && focus.onHeadline()) {   // headlines turned off in the settings while focused
+            focus.hideHeadline();
             retarget(true);
         }
         if (newsOn) {
@@ -178,44 +156,30 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
             onNews();
             handler.postDelayed(rotate, HEADLINE_EVERY);
         }
-        if (tvInputs != null) tvInputs.registerCallback(inputCallback, handler);
-        android.content.IntentFilter filter = new android.content.IntentFilter();
-        filter.addAction(android.content.Intent.ACTION_PACKAGE_ADDED);
-        filter.addAction(android.content.Intent.ACTION_PACKAGE_REPLACED);
-        filter.addAction(android.content.Intent.ACTION_PACKAGE_REMOVED);
-        filter.addAction(android.content.Intent.ACTION_PACKAGE_CHANGED);
-        filter.addDataScheme("package");
-        getContext().registerReceiver(packages, filter, Context.RECEIVER_NOT_EXPORTED);
-        reload();
+        catalog.start();
         if (photo == null || SystemClock.uptimeMillis() - photoAt >= PHOTO_EVERY) nextPhoto();
         handler.post(tick);
+        schedule();
         invalidate();
     }
 
     void pause() {
+        if (!running) return;
         running = false;
+        photoVersion++;
+        Choreographer.getInstance().removeFrameCallback(this);
+        framePending = false;
         handler.removeCallbacks(tick);
         data.removeListener(this);
         photos.removeListener(this);
         news.removeListener(this);
         handler.removeCallbacks(rotate);
-        if (tvInputs != null) tvInputs.unregisterCallback(inputCallback);
-        try {
-            getContext().unregisterReceiver(packages);
-        } catch (IllegalArgumentException ignored) {   // pause() before any resume()
-        }
-    }
-
-    void destroy() {
-        pause();
-        click.release();
+        catalog.stop();
     }
 
     /** Home pressed while already home: back to the first app. */
     void reset(boolean animated) {
-        row = 0;
-        newsFocus = false;
-        for (Row r : rows) r.index = 0;
+        focus.reset();
         retarget(!animated);
     }
 
@@ -228,6 +192,10 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
     @Override public void onNews() {
         String current = headline < headlines.size() ? headlines.get(headline).title : null;
         headlines = news.recent();
+        if (headlines.isEmpty() && focus.onHeadline()) {
+            focus.hideHeadline();
+            retarget(false);
+        }
         headline = 0;
         for (int i = 0; i < headlines.size(); i++) if (headlines.get(i).title.equals(current)) headline = i;
         invalidate();
@@ -235,56 +203,24 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
 
     // MARK: - Rows
 
-    private static List<HomeApps.Item> inputsRow(Context c) {
-        List<HomeApps.Item> list = HomeApps.allInputs(c);
-        HomeApps.Item search = HomeApps.search(c);
-        if (search != null) list.add(search);
-        HomeApps.Item store = HomeApps.playStore(c);
-        if (store != null) list.add(store);
-        list.addAll(HomeApps.settingsShortcuts());
-        return list;
-    }
-
-    private static List<HomeApps.Item> othersRow(Context c) {
-        return HomeApps.others(c);
-    }
-
-    private void reload() {
-        final Context c = getContext().getApplicationContext();
-        LOADER.execute(() -> {
-            final List<HomeApps.Item> apps = HomeApps.shelf(c);
-            final List<HomeApps.Item> inputs = inputsRow(c);
-            final List<HomeApps.Item> others = othersRow(c);
-            handler.post(() -> setRows(apps, inputs, others));
-        });
-    }
-
     /** Replaces the rows, keeping the focus on the same card when it's still there. */
     private void setRows(List<HomeApps.Item> apps, List<HomeApps.Item> inputs, List<HomeApps.Item> others) {
-        String focusedKey = focused() != null ? focused().key : null;
         rows.clear();
         if (!apps.isEmpty()) rows.add(new Row(Ui.tr("Apps", "Apps"), apps));
         if (!inputs.isEmpty()) rows.add(new Row(Ui.tr("TV e entradas", "TV & inputs"), inputs));
         if (!others.isEmpty()) rows.add(new Row(Ui.tr("Todos os apps", "All apps"), others));
-        row = 0;
-        if (focusedKey != null) {
-            for (int r = 0; r < rows.size(); r++) {
-                List<HomeApps.Item> items = rows.get(r).items;
-                for (int i = 0; i < items.size(); i++) {
-                    if (focusedKey.equals(items.get(i).key)) {
-                        row = r;
-                        rows.get(r).index = i;
-                    }
-                }
-            }
+        List<List<String>> keys = new ArrayList<>();
+        for (Row r : rows) {
+            List<String> ids = new ArrayList<>();
+            for (HomeApps.Item item : r.items) ids.add(item.key);
+            keys.add(ids);
         }
+        focus.replace(keys);
         retarget(true);
     }
 
     private HomeApps.Item focused() {
-        if (row >= rows.size()) return null;
-        Row r = rows.get(row);
-        return r.index < r.items.size() ? r.items.get(r.index) : null;
+        return rows.isEmpty() ? null : rows.get(focus.row()).items.get(focus.column(focus.row()));
     }
 
     // MARK: - Photo
@@ -298,11 +234,16 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         }
         photoIndex = (photoIndex + 1) % list.size();
         final Photos.Photo p = list.get(photoIndex);
+        final long version = ++photoVersion;
         LOADER.execute(() -> {
             final Bitmap b = Photos.load(p.file, (int) W, (int) H);
             if (b == null) return;
             b.prepareToDraw();
             handler.post(() -> {
+                if (version != photoVersion) {
+                    b.recycle();
+                    return;
+                }
                 if (oldPhoto != null && oldPhoto != photo) oldPhoto.recycle();
                 oldPhoto = photo;
                 photo = b;
@@ -372,6 +313,7 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
             c.drawRect(0, 0, W, H, fill);
         }
         drawHeader(c, 1 - covered);
+        if (rows.isEmpty()) c.drawText(Ui.tr("Carregando…", "Loading…"), MARGIN, ROWS_TOP, rowPaint);
         for (int r = 0; r < rows.size(); r++) drawRow(c, r);
         c.restore();
     }
@@ -490,7 +432,8 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         Row r = rows.get(index);
         float top = rowTop(index);
         if (top > H || top + ROW_STEP < 0) return;
-        boolean active = index == row;
+        boolean active = index == focus.row();
+        int selected = focus.column(index);
         rowPaint.setAlpha(active ? 255 : 190);
         c.drawText(r.title, MARGIN, top, rowPaint);
         float cardTop = top + TITLE_GAP;
@@ -501,10 +444,12 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         boolean fade = left > 0 || right > 0;
         int layer = fade ? c.saveLayer(0, cardTop - 60, W, cardTop + CARD_H + 60, null) : -1;
         // Unfocused cards first, so the focused one (bigger) sits on top of its neighbours.
-        for (int i = 0; i < r.items.size(); i++) {
-            if (i != r.index || !active) drawCard(c, r, i, cardTop);
+        int first = Math.max(0, (int) ((r.scroll.value - MARGIN) / (CARD_W + GAP)) - 1);
+        int end = Math.min(r.items.size(), first + (int) Math.ceil(W / (CARD_W + GAP)) + 3);
+        for (int i = first; i < end; i++) {
+            if (i != selected || !active) drawCard(c, r, i, cardTop);
         }
-        if (active && r.index < r.items.size()) drawCard(c, r, r.index, cardTop);
+        if (active) drawCard(c, r, selected, cardTop);
         if (fade) {
             if (left > 0) {
                 edgeMask.setShader(new LinearGradient(0, 0, EDGE_FADE, 0, Ui.alpha(0xFF000000, 1 - left), 0xFF000000,
@@ -596,24 +541,21 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
 
     /** Points every spring at the current focus. */
     private void retarget(boolean snap) {
-        newsPop.target = newsFocus ? 1 : 0;
+        HomeApps.Item selection = focused();
+        if (focus.onHeadline() && !headlines.isEmpty()) setContentDescription(headlines.get(headline).title);
+        else if (selection != null) setContentDescription(rows.get(focus.row()).title + ", " + selection.label);
+        else setContentDescription(null);
+        newsPop.target = focus.onHeadline() ? 1 : 0;
         if (snap) newsPop.snap(newsPop.target);
-        scrollY.target = Math.max(0, row - 1) * ROW_STEP;
+        scrollY.target = Math.max(0, focus.row() - 1) * ROW_STEP;
         if (snap) scrollY.snap(scrollY.target);
         for (int r = 0; r < rows.size(); r++) {
             Row rw = rows.get(r);
-            rw.index = Math.max(0, Math.min(rw.items.size() - 1, rw.index));
-            // Keep the focused card (and a bit of its neighbour) inside the margins.
-            float x = MARGIN + rw.index * (CARD_W + GAP);
-            float target = rw.scroll.target;
-            if (x - target < MARGIN) target = x - MARGIN - (rw.index > 0 ? CARD_W * 0.35f : 0);
-            if (x + CARD_W - target > W - MARGIN) target = x + CARD_W - (W - MARGIN) + (rw.index < rw.items.size() - 1 ? CARD_W * 0.35f : 0);
-            float max = Math.max(0, MARGIN + rw.items.size() * (CARD_W + GAP) - GAP - (W - MARGIN));
-            rw.scroll.target = Math.max(0, Math.min(max, target));
+            rw.scroll.target = focus.offset(r);
             if (snap) rw.scroll.snap(rw.scroll.target);
             for (int i = 0; i < rw.pop.size(); i++) {
                 Spring s = rw.pop.get(i);
-                s.target = !newsFocus && r == row && i == rw.index ? 1 : 0;
+                s.target = !focus.onHeadline() && r == focus.row() && i == focus.column(r) ? 1 : 0;
                 if (snap) s.snap(s.target);
             }
         }
@@ -621,7 +563,7 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
     }
 
     private void schedule() {
-        if (framePending) return;
+        if (!running || framePending) return;
         framePending = true;
         lastNanos = 0;
         Choreographer.getInstance().postFrameCallback(this);
@@ -648,147 +590,28 @@ final class HomeView extends View implements Choreographer.FrameCallback, HomeDa
         }
     }
 
-    // MARK: - Keys: only the arrows, OK and Back (system keys pass through to the system)
-
-    boolean onKey(KeyEvent e) {
-        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
-        switch (e.getKeyCode()) {
-            case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (down) move(-1, 0);
-                return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
-                if (down) move(1, 0);
-                return true;
-            case KeyEvent.KEYCODE_DPAD_UP:
-                if (down) move(0, -1);
-                return true;
-            case KeyEvent.KEYCODE_DPAD_DOWN:
-                if (down) move(0, 1);
-                return true;
-            case KeyEvent.KEYCODE_DPAD_CENTER:
-            case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                // Opens on release, and only if the press happened here: the release of an OK pressed inside another
-                // app opens nothing. Held down (Android's long-press timeout): the app's menu instead.
-                if (down) {
-                    if (e.getRepeatCount() == 0) {
-                        okDown = true;
-                        okLong = false;
-                    } else if (okDown && !okLong && e.isLongPress()) {
-                        okLong = true;
-                        menu();
-                    }
-                } else {
-                    if (okDown && !okLong && !e.isCanceled()) open();
-                    okDown = false;
-                }
-                return true;
-            // The remote's Settings button (sent as NOTIFICATION on this TCL): the quick panel, as Google TV did.
-            case KeyEvent.KEYCODE_NOTIFICATION:
-            case KeyEvent.KEYCODE_SETTINGS:
-                if (!down && !RemoteKeys.run(activity, RemoteKeys.get(activity, RemoteKeys.SETTINGS))) {
-                    RemoteKeys.run(activity, RemoteKeys.PANEL);
-                }
-                return true;
-            // The TV button: this TCL remote sends its own key code (4001); GUIDE/TV on other remotes.
-            case KEYCODE_TCL_TV:
-            case KeyEvent.KEYCODE_GUIDE:
-            case KeyEvent.KEYCODE_TV:
-                if (!down && !RemoteKeys.run(activity, RemoteKeys.get(activity, RemoteKeys.TV))) openLiveTv();
-                return true;
-            case KeyEvent.KEYCODE_BACK:
-                if (down) {
-                    if (e.getRepeatCount() == 0) backDown = true;
-                } else {
-                    if (backDown && !e.isCanceled() && (newsFocus || row != 0 || rows.isEmpty() || rows.get(0).index != 0)) {
-                        reset(true);
-                        click.move();
-                    }
-                    backDown = false;
-                }
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private void move(int dx, int dy) {
-        if (newsFocus) {
-            if (dy <= 0) return;
-            newsFocus = false;
-            click.move();
-            retarget(false);
-            return;
-        }
-        if (row == 0 && dy < 0 && newsOn && !headlines.isEmpty()) {
-            newsFocus = true;
-            click.move();
-            retarget(false);
-            return;
-        }
-        if (rows.isEmpty()) return;
-        Row r = rows.get(row);
-        if (dx != 0) {
-            int next = r.index + dx;
-            if (next < 0 || next >= r.items.size()) return;
-            r.index = next;
-        } else {
-            int next = row + dy;
-            if (next < 0 || next >= rows.size()) return;
-            // Land on the card under the one we leave.
-            float x = cardX(r, r.index) + CARD_W / 2;
-            Row to = rows.get(next);
-            int best = 0;
-            float bestDistance = Float.MAX_VALUE;
-            for (int i = 0; i < to.items.size(); i++) {
-                float d = Math.abs(cardX(to, i) + CARD_W / 2 - x);
-                if (d < bestDistance) {
-                    bestDistance = d;
-                    best = i;
-                }
-            }
-            to.index = best;
-            row = next;
-        }
-        click.move();
+    boolean move(int dx, int dy) {
+        if (!focus.move(dx, dy, newsOn && !headlines.isEmpty())) return false;
         retarget(false);
+        return true;
     }
 
-    /** Long press OK on an app card: its menu (favorites, hide, info, Play Store, uninstall). */
-    private void menu() {
-        HomeApps.Item it = newsFocus ? null : focused();
-        if (it == null || it.kind != HomeApps.APP) return;
-        click.open();
-        activity.startActivity(new android.content.Intent(activity, AppMenuActivity.class)
-                .putExtra(AppMenuActivity.EXTRA_PACKAGE, it.pkg));
+    boolean atStart() { return focus.atStart(); }
+
+    HomeApps.Item selectedCard() { return focus.onHeadline() ? null : focused(); }
+
+    String selectedHeadline() {
+        return focus.onHeadline() && !headlines.isEmpty() ? headlines.get(headline).title : null;
     }
 
-    private void openLiveTv() {
-        android.content.Intent live = HomeApps.liveTv(activity);
-        if (live == null) return;
-        try {
-            activity.startActivity(live.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (android.content.ActivityNotFoundException | SecurityException e) {
-            AppLog.w("live TV: " + e.getMessage());
-        }
+    String selectionId() {
+        return focus.onHeadline() ? "headline:" + selectedHeadline() : focus.selectedKey();
     }
 
-    private void open() {
-        if (newsFocus) {
-            if (headlines.isEmpty()) return;
-            click.open();
-            activity.startActivity(new android.content.Intent(activity, NewsActivity.class)
-                    .putExtra(NewsActivity.EXTRA_TITLE, headlines.get(headline).title));
-            return;
-        }
-        HomeApps.Item it = focused();
-        if (it == null) return;
-        Row r = rows.get(row);
-        float x = cardX(r, r.index), y = rowTop(row) + TITLE_GAP;
-        click.open();
-        if (!HomeApps.open(activity, it, this, Math.round(x * k), Math.round(y * k),
-                Math.round(CARD_W * k), Math.round(CARD_H * k))) {
-            AppLog.w("couldn't open " + it.label);
-        }
+    android.graphics.Rect selectedBounds() {
+        Row r = rows.get(focus.row());
+        int left = Math.round(cardX(r, focus.column(focus.row())) * k);
+        int top = Math.round((rowTop(focus.row()) + TITLE_GAP) * k);
+        return new android.graphics.Rect(left, top, left + Math.round(CARD_W * k), top + Math.round(CARD_H * k));
     }
 }

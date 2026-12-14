@@ -1,6 +1,5 @@
 package io.hestia.tv;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -12,8 +11,9 @@ import android.widget.LinearLayout;
 import android.widget.Button;
 
 /** Home UI with a dependency-light recovery screen after repeated Java crashes. */
-public class HomeActivity extends Activity {
+public class HomeActivity extends HestiaActivity {
     private HomeView home;
+    private HomeController controls;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -24,6 +24,7 @@ public class HomeActivity extends Activity {
             return;
         }
         home = new HomeView(this);
+        controls = new HomeController(this, home);
         setContentView(home);
         getWindow().setBackgroundDrawable(null);
     }
@@ -85,17 +86,21 @@ public class HomeActivity extends Activity {
     /** Home button pressed on the home screen: back to the entry state (focus on the first app, sheet closed). */
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (home != null) home.reset(true);
+        if (controls != null) controls.reset();
     }
 
     @Override protected void onDestroy() {
-        if (home != null) home.destroy();
+        if (controls != null) controls.destroy();
         super.onDestroy();
     }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (home != null && home.onKey(event)) return true;
-        return super.dispatchKeyEvent(event);
+    @Override void resetKeys() {
+        super.resetKeys();
+        if (controls != null) controls.resetKeys();
+    }
+
+    @Override boolean handleKey(KeyEvent event) {
+        return controls != null && controls.onKey(event);
     }
 
 }

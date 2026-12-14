@@ -1,4 +1,4 @@
-package io.hestia.tv;
+package io.hestia.tv.network;
 
 public final class FeedTextTest {
     private static void require(boolean condition, String what) {
