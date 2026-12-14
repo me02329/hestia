@@ -58,7 +58,7 @@ public class QuickPanelActivity extends PanelActivity {
     };
 
     @Override protected void onCreate(Bundle savedInstanceState) {
-        playing = new NowPlaying(this, new ComponentName(this, MediaListener.class), () -> refresh());
+        playing = new NowPlaying(this, new ComponentName(this, MediaListener.class), this::onPlayingChanged);
         super.onCreate(savedInstanceState);
         player = new PlayerCard(this, playing);
         if (savedInstanceState != null) returningTo = savedInstanceState.getString(RETURN_ENTRY);
@@ -92,6 +92,22 @@ public class QuickPanelActivity extends PanelActivity {
         handler.removeCallbacks(progress);
         playing.release();
         super.onPause();
+    }
+
+    /** What the player showed last: app, song, playing. */
+    private String lastPlayer = "";
+
+    /**
+     * Another player, another song, or play/pause: an OK pressed on the old one must not command the new one
+     * (audit B5). Then the list follows.
+     */
+    private void onPlayingChanged() {
+        String now = playing.active() ? playing.packageName() + "|" + playing.song() + "|" + playing.isPlaying() : "";
+        if (!now.equals(lastPlayer)) {
+            lastPlayer = now;
+            cancelPress();
+        }
+        refresh();
     }
 
     /** Long press on Home again: toggles the panel off, only when the panel itself was visible. */

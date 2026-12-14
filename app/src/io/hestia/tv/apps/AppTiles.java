@@ -14,10 +14,9 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
+import android.app.ActivityManager;
 import android.util.DisplayMetrics;
-
-import java.util.HashMap;
-import java.util.Map;
+import android.util.LruCache;
 
 /** The 16:9 art of the apps: their official TV banner, or their icon on a dark card. Cached by package. */
 public final class AppTiles {
@@ -25,7 +24,30 @@ public final class AppTiles {
 
     /** Image size of each card (16:9; on screen it shows up to ~330 px wide). */
     private static final int TILE_W = 384, TILE_H = 216;
-    private static final Map<String, Bitmap> TILES = new HashMap<>();
+    /**
+     * Bounded in bytes (audit A2): 4 to 16 MiB depending on the memory Android gives the app. Only this cache owns the
+     * budget; a screen may still be drawing a tile it evicted, which is why tiles are never recycled.
+     */
+    private static final LruCache<String, Bitmap> TILES = new LruCache<String, Bitmap>(16 << 20) {
+        @Override protected int sizeOf(String key, Bitmap value) {
+            return value.getAllocationByteCount();
+        }
+    };
+    private static boolean sized;
+
+    private static void size(Context c) {
+        if (sized) return;
+        ActivityManager am = c.getSystemService(ActivityManager.class);
+        if (am == null) return;
+        int mb = am.isLowRamDevice() ? 4 : Math.max(4, Math.min(16, am.getMemoryClass() / 12));
+        TILES.resize(mb << 20);
+        sized = true;
+    }
+
+    /** Android is short of memory: the cards are rebuilt when next needed. */
+    public static void trim() {
+        TILES.evictAll();
+    }
 
     /** An app was installed, updated or removed: its card is rebuilt next time (the banner may have changed). */
     public static synchronized void forget(String pkg) {
@@ -33,7 +55,9 @@ public final class AppTiles {
     }
 
     static synchronized Bitmap of(Context c, String pkg) {
-        if (TILES.containsKey(pkg)) return TILES.get(pkg);
+        size(c);
+        Bitmap cached = TILES.get(pkg);
+        if (cached != null) return cached;
         Bitmap tile = bannerTile(c, pkg);
         if (tile == null) tile = iconTile(c, pkg);
         tile.setHasMipMap(true);

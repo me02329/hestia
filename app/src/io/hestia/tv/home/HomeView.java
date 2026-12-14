@@ -227,13 +227,18 @@ public final class HomeView extends CanvasView {
 
     // MARK: - Rows
 
+    /** Each reload's number: a slower, older one that finishes later is dropped (audit A1, A2). */
+    private int generation;
+
     private void reload() {
         final Context c = getContext().getApplicationContext();
+        final int mine = ++generation;
         Background.run(() -> {
             final List<Card> favorites = AppCatalog.favoriteCards(c);
             final List<Card> tv = AppCatalog.tvCards(c);
             final List<Card> others = AppCatalog.otherApps(c);
             Background.onMain(() -> {
+                if (mine != generation) return;
                 favoriteCards = favorites;
                 tvCards = tv;
                 otherCards = others;
@@ -312,7 +317,16 @@ public final class HomeView extends CanvasView {
         scrollY.target = Math.max(0, row - 1) * ROW_STEP;
         if (snap) scrollY.snap(scrollY.target);
         for (int r = 0; r < rows.size(); r++) rows.get(r).retarget(!newsFocus && r == row, snap);
+        describe();
         wake();
+    }
+
+    /** What's selected, for a screen reader: the Canvas draws it, nothing else says it (audit A3). */
+    private void describe() {
+        Card card = focused();
+        if (newsFocus) setContentDescription(header.currentHeadlineTitle());
+        else if (card != null) setContentDescription(rows.get(row).title + ", " + card.label);
+        else setContentDescription(null);
     }
 
     @Override protected boolean animate(float dt) {
