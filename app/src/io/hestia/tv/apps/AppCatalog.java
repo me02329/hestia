@@ -82,10 +82,15 @@ public final class AppCatalog {
     }
 
     private static Card appCard(Context c, String pkg) {
+        return appCard(c, pkg, pkg);
+    }
+
+    /** {@code key}: the card's identity on the home screen, its package unless the same app shows twice. */
+    private static Card appCard(Context c, String pkg, String key) {
         PackageManager pm = c.getPackageManager();
         if (Launcher.appIntent(pm, pkg) == null) return null;
         try {
-            Card card = new Card(Card.Kind.APP, pkg, String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))));
+            Card card = new Card(Card.Kind.APP, key, String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))));
             card.pkg = pkg;
             card.tile = AppTiles.of(c, pkg);
             return card;
@@ -98,7 +103,8 @@ public final class AppCatalog {
     public static List<Card> tvCards(Context c) {
         List<Card> cards = TvInputs.liveAndInputs(c);
         if (hasSearch(c)) cards.add(Card.shortcut(Card.Kind.SEARCH, "search", I18n.tr("Pesquisar", "Search"), "mic"));
-        Card store = appCard(c, PLAY_STORE);
+        // Its own key: the Play Store may also be among the apps, and the focus must not jump there on a refresh.
+        Card store = appCard(c, PLAY_STORE, "tv:" + PLAY_STORE);
         if (store != null) cards.add(store);
         cards.add(Card.shortcut(Card.Kind.HESTIA_SETTINGS, "settings", "Hestia", "home"));
         cards.add(Card.shortcut(Card.Kind.TV_SETTINGS, "tv-settings", I18n.tr("Ajustes da TV", "TV Settings"), "tv_settings"));

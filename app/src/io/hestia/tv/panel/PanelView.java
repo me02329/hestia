@@ -78,6 +78,16 @@ final class PanelView extends CanvasView {
         retarget(false);
     }
 
+    /** Focus on the row with this icon, if it's still there. */
+    void focusSymbol(String symbol) {
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).symbol.equals(symbol)) {
+                focusEntry(i);
+                return;
+            }
+        }
+    }
+
     private float headerTop() {
         return activity.subtitle().isEmpty() ? 150 : 190;
     }

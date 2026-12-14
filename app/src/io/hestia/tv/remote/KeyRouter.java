@@ -21,7 +21,9 @@ public final class KeyRouter {
     private final Context context;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean tvDown, settingsDown;
-    private long firedAt;
+    /** The press each release must belong to: same remote, same press time (AUDIT-TELECOMMANDE.md). */
+    private int tvDevice, settingsDevice;
+    private long tvStart, settingsStart, firedAt;
 
     private final Runnable longTv = () -> {
         tvDown = false;
@@ -38,9 +40,12 @@ public final class KeyRouter {
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
             if (e.getRepeatCount() == 0 && !tvDown) {
                 tvDown = true;
+                tvDevice = e.getDeviceId();
+                tvStart = e.getDownTime();
                 handler.postDelayed(longTv, LONG_PRESS_MS);
             }
-        } else if (tvDown) {   // not down anymore: the long press already fired
+        } else if (tvDown && tvDevice == e.getDeviceId() && tvStart == e.getDownTime()) {
+            // not down anymore: the long press already fired
             tvDown = false;
             handler.removeCallbacks(longTv);
             if (!e.isCanceled()) fire(KeyBindings.TV);
@@ -52,9 +57,13 @@ public final class KeyRouter {
     public boolean onSettingsKey(KeyEvent e) {
         if (!Keys.isSettings(e.getKeyCode())) return false;
         if (e.getAction() == KeyEvent.ACTION_DOWN) {
-            if (e.getRepeatCount() == 0) settingsDown = true;
-        } else {
-            if (settingsDown && !e.isCanceled()) fire(KeyBindings.SETTINGS);
+            if (e.getRepeatCount() == 0) {
+                settingsDown = true;
+                settingsDevice = e.getDeviceId();
+                settingsStart = e.getDownTime();
+            }
+        } else if (settingsDown && settingsDevice == e.getDeviceId() && settingsStart == e.getDownTime()) {
+            if (!e.isCanceled()) fire(KeyBindings.SETTINGS);
             settingsDown = false;
         }
         return true;
