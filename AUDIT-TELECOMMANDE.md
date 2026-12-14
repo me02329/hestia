@@ -24,7 +24,13 @@ Quand `main` et Codex avaient corrigé le même défaut, la version de Codex a �
 | La carte Play Store de la rangée TV partage l'identité de l'application | **Reporté** : clé propre (`tv:com.android.vending`). |
 | L'aperçu de l'économiseur se ferme sur un relâchement dont l'appui a eu lieu avant | **Reporté** : il ne se ferme que sur une touche enfoncée pendant l'aperçu. |
 | Minuteur de progression du lecteur empilé ; navigateur factice (B7) | Même correctif des deux côtés, déjà sur `main`. |
-| Panneau : annuler un OK en cours quand le lecteur change (B5) ; favoris indisponibles (B2) ; contrôle des photos (B3) ; résultats périmés des rangées (A1, A2) ; descriptions d'accessibilité (A3) ; plafond du cache des cartes | **À reprendre** sur `main`, point par point, à partir de `codex/telecommande`. |
+| Panneau : un OK en cours commande le nouveau lecteur (B5) | **Reporté** : un changement d'appli, de morceau ou de lecture annule l'OK en cours. |
+| Favoris indisponibles qui prennent une place (B2) | **Reporté** : seuls les favoris encore ouvrables comptent ; la liste enregistrée ne change qu'à la prochaine modification. |
+| Photos en cache tronquées ou démesurées (B3) | **Reporté** : taille et dimensions vérifiées en cache et après téléchargement. |
+| Résultats périmés des rangées et de la grille (A1, A2) | **Reporté** : un chargement plus ancien qui finit après un plus récent est ignoré (accueil, grille des réglages). |
+| Cache des cartes sans limite (A2) | **Reporté** : 4 à 16 Mio selon la mémoire, vidé quand Android manque de mémoire. |
+| Écrans Canvas muets pour un lecteur d'écran (A3) | **Reporté** : la sélection est décrite sur l'accueil, les panneaux, les réglages et les actualités. Les cartes n'ont pas encore chacune un nœud d'accessibilité. |
+| Menu des touches qui reconstruit le catalogue avec les images (P2) | Déjà sur `main` : une seule liste, sans les images. |
 
 Vérifié : tests Python et JVM (dont `DirectionPressTest` et `GridTest`), compilation Android 34
 de toute l'application. **Pas encore essayé sur la TV.**

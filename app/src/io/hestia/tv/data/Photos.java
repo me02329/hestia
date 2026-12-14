@@ -95,9 +95,10 @@ public final class Photos extends Feed {
                 String id = base.substring("/th?id=".length());
                 if (!seen.add(id)) continue;
                 File f = new File(dir, id + ".jpg");
-                if (!f.exists()) {
+                if (!validImage(f)) {
                     try {
                         Net.download("https://www.bing.com" + base + "_1920x1080.jpg", f, Net.IMAGE_LIMIT);
+                        if (!validImage(f)) continue;
                     } catch (IOException e) {
                         AppLog.w("photo " + id + ": " + e.getMessage());
                         continue;
@@ -123,7 +124,7 @@ public final class Photos extends Feed {
             String id = o.optString("id");
             if (!id.matches("[A-Za-z0-9._-]{1,120}")) continue;
             File f = new File(dir, id + ".jpg");
-            if (f.exists()) out.add(new Photo(f, o.optString("title"), o.optString("credit")));
+            if (validImage(f)) out.add(new Photo(f, o.optString("title"), o.optString("credit")));
         }
         return out;
     }
@@ -148,6 +149,18 @@ public final class Photos extends Feed {
     }
 
     /** Decodes and center-crops the photo to exactly w × h (background thread). */
+    /**
+     * A photo we can show: a non-empty file within the download limit whose header gives sane dimensions. A readable
+     * header alone doesn't prove every pixel decodes, but it keeps out truncated and oversized files (audit B3).
+     */
+    private static boolean validImage(File f) {
+        if (!f.isFile() || f.length() == 0 || f.length() > Net.IMAGE_LIMIT) return false;
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getPath(), bounds);
+        return bounds.outWidth > 0 && bounds.outWidth <= 4096 && bounds.outHeight > 0 && bounds.outHeight <= 4096;
+    }
+
     public static Bitmap load(File f, int w, int h) {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;

@@ -120,6 +120,7 @@ public final class NewsView extends CanvasView {
         float visible = (H - 90 - TOP) / (ROW_H + ROW_GAP);
         scroll.target = Math.max(0, (focus - (int) visible + 2) * (ROW_H + ROW_GAP));
         if (snap) scroll.snap(scroll.target);
+        setContentDescription(focus < items.size() ? items.get(focus).title : null);   // audit A3
         wake();
     }
 

@@ -50,17 +50,20 @@ public final class AppCatalog {
         return pkg != null && pkg.matches(VALID_PACKAGE);
     }
 
-    /** The favorite packages, in order (installed or not). */
+    /**
+     * The favorite packages that can still open, in order: an uninstalled one takes no slot. The saved list stays as it
+     * is until the next edit, which keeps only those available then (audit B2).
+     */
     public static List<String> favorites(Context c) {
         String saved = Prefs.favorites(c);
         List<String> out = new ArrayList<>();
+        PackageManager pm = c.getPackageManager();
         if (saved != null) {
             for (String pkg : saved.split(",")) {
-                if (isValidPackage(pkg) && !out.contains(pkg)) out.add(pkg);
+                if (isValidPackage(pkg) && !out.contains(pkg) && Launcher.appIntent(pm, pkg) != null) out.add(pkg);
             }
             return out;
         }
-        PackageManager pm = c.getPackageManager();
         for (String pkg : DEFAULT_FAVORITES) {
             if (out.size() < DEFAULT_COUNT && Launcher.appIntent(pm, pkg) != null) out.add(pkg);
         }

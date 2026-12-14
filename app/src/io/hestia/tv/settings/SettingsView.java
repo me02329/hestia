@@ -213,11 +213,16 @@ public final class SettingsView extends CanvasView {
         return onGrid() ? apps.size() : rows().size();
     }
 
+    /** Each load's number: an older one that finishes later is dropped (audit A1, A2). */
+    private int generation;
+
     private void loadApps() {
         final Context c = getContext().getApplicationContext();
+        final int mine = ++generation;
         Background.run(() -> {
             final List<Card> list = AppCatalog.allApps(c);
             Background.onMain(() -> {
+                if (mine != generation) return;
                 apps = list;
                 pop.resize(apps.size());
                 retarget(true);
@@ -387,7 +392,21 @@ public final class SettingsView extends CanvasView {
             gridScroll.target = Math.max(0, (focus / GRID_COLS - 2) * GRID_STEP);
             if (snap) gridScroll.snap(gridScroll.target);
         }
+        describe();
         wake();
+    }
+
+    /** What's selected, for a screen reader: the Canvas draws it, nothing else says it (audit A3). */
+    private void describe() {
+        if (onGrid()) {
+            setContentDescription(focus < apps.size() ? apps.get(focus).label : null);
+        } else if (focus < rows().size()) {
+            SettingsRow r = rows().get(focus);
+            String value = r.value == null ? null : r.value.get();
+            setContentDescription(value == null || value.isEmpty() ? r.label.get() : r.label.get() + ", " + value);
+        } else {
+            setContentDescription(null);
+        }
     }
 
     @Override protected boolean animate(float dt) {

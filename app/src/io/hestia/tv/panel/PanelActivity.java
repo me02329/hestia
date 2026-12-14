@@ -57,6 +57,11 @@ public abstract class PanelActivity extends HestiaActivity {
         view.focusEntry(index);
     }
 
+    /** An OK in progress is dropped: what it was aimed at just changed. */
+    protected final void cancelPress() {
+        view.cancelPress();
+    }
+
     /** Moves the focus to the row with this icon, if it's still there. */
     protected final void focusEntry(String symbol) {
         view.focusSymbol(symbol);

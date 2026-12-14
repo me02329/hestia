@@ -78,6 +78,11 @@ final class PanelView extends CanvasView {
         retarget(false);
     }
 
+    /** Forget an OK in progress: its release opens nothing. */
+    void cancelPress() {
+        ok.clear();
+    }
+
     /** Focus on the row with this icon, if it's still there. */
     void focusSymbol(String symbol) {
         for (int i = 0; i < entries.size(); i++) {
@@ -155,6 +160,13 @@ final class PanelView extends CanvasView {
         float y = Math.max(0, focus) * (ROW_H + ROW_GAP);
         scroll.target = Math.max(0, y + ROW_H - visible + ROW_H / 2);
         if (snap) scroll.snap(scroll.target);
+        // What's selected, for a screen reader (audit A3).
+        if (focus >= 0 && focus < entries.size()) {
+            PanelEntry entry = entries.get(focus);
+            setContentDescription(entry.detail.isEmpty() ? entry.label : entry.label + ", " + entry.detail);
+        } else {
+            setContentDescription(null);
+        }
         wake();
     }
 
